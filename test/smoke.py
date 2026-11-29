@@ -4452,6 +4452,35 @@ def T105(r, room):
             % (stripped, asked, untouched, took, shown, only, once, bad))
 
 
+def T106(r, room):
+    """β 計測：BGM のテンポの乱れ（Android・11-27）。BGM が鳴っている間、📜（pot-call-bglog）に
+    「🎵 計測を始める」と 15 秒ごとの要約（tick の間隔・取り直し・時計の速さ）が残り、退出で止まる"""
+    t = r.open_tab()
+    t.eval("document.getElementById('room').value = %s" % js_str(room + 'BGMM'))
+    click_join(t)
+    joined = t.wait_for("!document.getElementById('tabs').hidden", timeout=DISCOVER)
+    show_tab(t, 'settings')
+    t.eval("(() => { const b = document.getElementById('bgmTune'); b.checked = true; b.onchange() })()", await_promise=False)
+    lines = "(JSON.parse(localStorage.getItem('pot-call-bglog') || '{}').list || []).map(x => x[1]).filter(x => x.startsWith('🎵'))"
+    started = bool(t.wait_for(lines + ".some(x => x.includes('計測を始める') && x.includes('出口 <audio>'))", timeout=SHORT))
+    q = lines + ".find(x => x.includes('tick ') && x.includes('時計 ctx'))"
+    t.wait_for(q, timeout=25)
+    summary = t.eval(q + " || ''")
+    m = re.search(r'tick (\d+)回 平均 (\d+)ms', summary)
+    sane = bool(m) and int(m.group(1)) >= 30 and 380 <= int(m.group(2)) <= 450 and '取り直し 0' in summary \
+        and bool(re.search(r'時計 ctx (9[5-9]|10[0-4])\.', summary))
+    click_leave(t)
+    t.wait_for("document.getElementById('tabs').hidden", timeout=SHORT)
+    n = t.eval(lines + ".length")
+    time.sleep(17)
+    stopped = t.eval(lines + ".length") == n
+    errs = t.eval('__T.errors')
+    ok = joined and started and sane and stopped and not errs
+    r.check('T106', 'β 計測：BGM の tick と時計の要約が 📜 に残り、退出で止まる', ok, 'pass',
+            '参加=%s / 始まり=%s / 要約=%r / 値がまとも=%s / 退出で止まる=%s / エラー=%s'
+            % (joined, started, summary, sane, stopped, errs or 'なし'))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--url', default=None, help='既定 http://localhost:<web-port>/')
@@ -4692,6 +4721,8 @@ def main():
             T104(r, room)
         if run('T105'):
             T105(r, room)
+        if run('T106'):
+            T106(r, room)
         if run('T89'):
             T89(r, room)
         if run('T90'):

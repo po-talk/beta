@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  ぽっと通話〈実験版〉 v0.16.33
+  ぽっと通話〈実験版〉 v0.16.34
   同じ部屋名を開いた人どうしが、ブラウザだけで声でつながるミニ通話アプリ。
   サーバは持たない（相手発見＝公開Nostrリレー／音声＝WebRTC・Cloudflare TURN経由）。
   ビルドもパッケージも無く、この1ファイルで完結する。GitHub Pages で配信。
@@ -100,7 +100,7 @@
      ＝クローラは URL を辿って取りに来るので、data: だと取りようがない。
      `/favicon.ico` も 404 だった（Google はここも見に来る）。両方を実ファイルで置く。
      .ico は 48px と 96px の PNG を収めた形式（Google の推奨は48の倍数）。 -->
-<link rel="icon" href="/favicon.ico" sizes="48x48 96x96">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 96x96">
 <link rel="icon" type="image/svg+xml" href="images/icon.svg">
 <link rel="apple-touch-icon" href="images/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2071,7 +2071,7 @@ window.__potPending = () => { try { return pendingPeers().map(p => p.name || p.i
 // ───────────────────────────────────────────────────────────────────────────
 // 版。**ここが唯一の定義**（画面表示もここから入れる）。ファイル冒頭のコメントにも同じ番号が
 // 書いてあるので、上げるときは両方直すこと（食い違いは test/smoke.py の T15 が検出する）。
-const APP_VERSION = 'v0.16.33'
+const APP_VERSION = 'v0.16.34'
 
 // ─── 節マニフェスト（目次・出現順） ───────────────────────────────────────
 // このファイルは下のバナーコメントで探せる。バナーは実務の目録としてそのまま保つ。
@@ -5048,7 +5048,7 @@ const bgmTrack = n => { if (bgm) bgm.nodes.push(n); return n }
 const stopBgm = () => {
   if (!bgm) return
   const cur = bgm
-  bgm = null
+  bgm = null; bgmMeter = null   // β 計測も畳む（次の startBgm でまた始める）
   cur.timers.forEach(clearInterval)   // clearInterval は setTimeout の id も消せる
   const ctx = ctx0()
   const now = ctx ? ctx.currentTime : 0
@@ -5074,16 +5074,63 @@ const stopBgm = () => {
 //   1.5秒ぶん積んでおけば、タイマーが毎秒1回まで絞られても間に合う。
 //   止めるときは stopBgm が発振器ごと止めるので、予約が残っていても鳴り続けない。
 const BGM_AHEAD = 1.5
+// ───────── β 計測：BGM のテンポの乱れ（Android の Chrome・11-27）─────────
+// 耳では A・B・C を分けにくいので、BGM が鳴っている間 BGM_METER_MS ごとに 📜 へ 1 行の要約を残す。
+//   A（<audio> が別の時計で鳴り、ずれを詰め伸ばし）→「<audio>」の進みが 100% から外れる・ctx の時計は 100% のまま
+//   B（裏でタイマーが間引かれ、譜面が尽きて拍を取り直す）→ tick の最大間隔が 1.5 秒を超える・「取り直し」が出る
+//   C（音の処理が間に合わない＝プチプチ）→ 途切れ（playoutStats の穴埋め）が増える・ctx の時計が 100% を下回る
+// 時計の速さ＝その間に進んだ時間 ÷ performance.now の進み（100.0% が正常）。出力＝getOutputTimestamp（音声ハードの側）。
+// 本番（potalk.app）では BGLOG が偽なので何もしない（bglog も何も書かない）
+const BGM_METER_MS = 15000
+let bgmMeter = null
+const bgmMeterSnap = () => {
+  const ctx = ctx0(), el = $('appAudio')
+  let ots = null; try { ots = ctx.getOutputTimestamp ? ctx.getOutputTimestamp() : null } catch {}
+  let ps = null; try { const s = ctx.playoutStats; if (s) ps = { ev: s.fallbackFramesEvents, dur: s.fallbackDuration, lat: s.averageLatency } } catch {}
+  return { perf: performance.now(), ct: ctx.currentTime, ots: ots && ots.performanceTime ? ots : null, el: el.srcObject && !el.paused ? el.currentTime : null, ps }
+}
+const bgmMeterStart = () => {
+  if (!BGLOG || !bgm || bgm.metered) return
+  bgm.metered = true
+  const ctx = ctx0()
+  bgmMeter = { ticks: 0, maxGap: 0, sumGap: 0, last: 0, resync: 0, worstLate: 0, prev: bgmMeterSnap() }
+  const pct = (a, b) => (b > 0 ? (a / b * 100).toFixed(2) + '%' : '-')
+  const route = () => axHas('dest') ? 'ctx.destination（ax=dest）' : ($('appAudio').srcObject ? '<audio>' : 'ctx.destination（<audio> が使えず）')
+  const where = () => (call.peers.size ? '通話中 ' + call.peers.size + ' 人' : '部屋に 1 人') + '・マイク' + (call.stream ? 'あり' : 'なし') + (document.hidden ? '・裏' : '・表')
+  bglog('🎵 計測を始める：' + bgmKind + '・出口 ' + route() + '・' + ctx.sampleRate + 'Hz・baseLatency ' + Math.round((ctx.baseLatency || 0) * 1000) + 'ms・outputLatency ' + Math.round((ctx.outputLatency || 0) * 1000) + 'ms'
+    + '・playoutStats ' + (ctx.playoutStats ? 'あり' : 'なし') + '・' + where())
+  bgm.timers.push(setInterval(() => {
+    if (!bgm || !bgmMeter) return
+    const m = bgmMeter, p = m.prev, c = bgmMeterSnap(), dt = (c.perf - p.perf) / 1000
+    const parts = ['tick ' + m.ticks + '回 平均 ' + (m.ticks ? Math.round(m.sumGap / m.ticks) : '-') + 'ms 最大 ' + Math.round(m.maxGap) + 'ms・取り直し ' + m.resync + (m.resync ? '（最大 ' + Math.round(m.worstLate * 1000) + 'ms 遅れ）' : '')]
+    parts.push('時計 ctx ' + pct(c.ct - p.ct, dt)
+      + (c.ots && p.ots ? '・出力 ' + pct(c.ots.contextTime - p.ots.contextTime, (c.ots.performanceTime - p.ots.performanceTime) / 1000) : '')
+      + (c.el !== null && p.el !== null ? '・<audio> ' + pct(c.el - p.el, dt) : ''))
+    if (c.ps && p.ps) parts.push('途切れ ' + (c.ps.ev - p.ps.ev) + '回（' + Math.round(c.ps.dur - p.ps.dur) + 'ms）・遅れ ' + Math.round(c.ps.lat) + 'ms')
+    parts.push(ctx0().state + '・' + where())
+    bglog('🎵 ' + parts.join(' / '))
+    m.prev = c; m.ticks = 0; m.maxGap = 0; m.sumGap = 0; m.resync = 0; m.worstLate = 0
+  }, BGM_METER_MS))
+}
 const bgmSchedule = (stepSec, onStep) => {
   let next = ctx0().currentTime + 0.06, step = 0
   const tick = () => {
     if (!bgm) return
+    if (bgmMeter) {   // β 計測：tick の間隔（400ms のはず。裏で間引かれると伸びる）
+      const t = performance.now()
+      if (bgmMeter.last) { const g = t - bgmMeter.last; bgmMeter.ticks++; bgmMeter.sumGap += g; if (g > bgmMeter.maxGap) bgmMeter.maxGap = g }
+      bgmMeter.last = t
+    }
     if (ctx0().state !== 'running') return   // 止まっている時計に向かって積まない（中断中）
     const now = ctx0().currentTime
     // 遅れを取り戻そうとすると**過去の時刻の音を大量に予約して一斉に鳴る**ので、現在に合わせ直す
-    if (next < now) next = now + 0.06
+    if (next < now) {
+      if (bgmMeter) { bgmMeter.resync++; bgmMeter.worstLate = Math.max(bgmMeter.worstLate, now - next) }
+      next = now + 0.06
+    }
     while (next < now + BGM_AHEAD) { onStep(step++, next); next += stepSec }
   }
+  bgmMeterStart()
   tick()
   bgm.timers.push(setInterval(tick, 400))
 }
