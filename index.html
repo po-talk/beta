@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  ぽっと通話〈実験版〉 v0.16.34
+  ぽっと通話〈実験版〉 v0.16.35
   同じ部屋名を開いた人どうしが、ブラウザだけで声でつながるミニ通話アプリ。
   サーバは持たない（相手発見＝公開Nostrリレー／音声＝WebRTC・Cloudflare TURN経由）。
   ビルドもパッケージも無く、この1ファイルで完結する。GitHub Pages で配信。
@@ -706,6 +706,11 @@
   .pf-name{ font-weight:700; font-size:15px }
   .pf-edit{ margin-left:auto; font-size:12px; color:var(--link) }
   .pf-open-label{ display:none; font-size:13px; color:var(--sub) }
+  /* 開いたときは見出しの絵文字が隠れるので、名前の欄の左に今のアバターを出す（下のボタンで選ぶと変わる） */
+  .pf-name-row{ display:flex; align-items:center; gap:10px }
+  .pf-name-row input{ flex:1; min-width:0 }
+  .pf-preview{ flex:none; width:46px; height:46px; display:grid; place-items:center; font-size:28px; line-height:1;
+    border-radius:50%; background:var(--panel); border:1px solid var(--border) }
   /* 開いている間は summary を「あなたの名前」ラベル行に変身させ、右端に「閉じる」を置く。
      枠（背景・境界線）は外し、他のラベルと同じ余白で入力欄に繋げる（独立行を作らず一体化） */
   /* :not(.pf-collapsed) … 閉じるアニメーション中（openはまだtrue）は閉じた見た目に切り替える */
@@ -1394,7 +1399,10 @@
       <span class="pf-edit" id="pfEdit">変更 ▾</span>
     </summary>
     <div class="pf-body"><div>
-      <input id="name" placeholder="ゲスト" autocomplete="off" maxlength="20" aria-label="あなたの名前">
+      <div class="pf-name-row">
+        <span class="pf-preview" id="pfPreview" aria-hidden="true">🦞</span>
+        <input id="name" placeholder="ゲスト" autocomplete="off" maxlength="20" aria-label="あなたの名前">
+      </div>
 
       <label>アバター</label>
       <div id="avatars" class="avatars"></div>
@@ -2071,7 +2079,7 @@ window.__potPending = () => { try { return pendingPeers().map(p => p.name || p.i
 // ───────────────────────────────────────────────────────────────────────────
 // 版。**ここが唯一の定義**（画面表示もここから入れる）。ファイル冒頭のコメントにも同じ番号が
 // 書いてあるので、上げるときは両方直すこと（食い違いは test/smoke.py の T15 が検出する）。
-const APP_VERSION = 'v0.16.34'
+const APP_VERSION = 'v0.16.35'
 
 // ─── 節マニフェスト（目次・出現順） ───────────────────────────────────────
 // このファイルは下のバナーコメントで探せる。バナーは実務の目録としてそのまま保つ。
@@ -2953,7 +2961,13 @@ if (pendingPk && ownerKeyByFp(pendingPk)) kindBc.checked = true
 syncKindRow()
 
 // プロフィール（名前・アバター絵文字）— ブラウザに保存し次回も引き継ぐ。相手へは参加時に profile チャネルで送る。
-const AVATARS = ['🦞','🐱','🐶','🦊','🐻','🐼','🐸','🐧','🦉','🐙','🦄','🐝','🌸','⭐','🍎','🍣']
+// 選べる一覧は「コレクション」で入れ替える（記録は internal/AVATARS.md）。**入れ替えても選んだ人の絵文字は消えない**：
+// 保存（pot-call-profile）は絵文字の文字そのもので、読み込みも受信も一覧と照合しないため。
+// 先頭（🦞）は保存が壊れていたときの予備も兼ねるので、どのコレクションでも先頭に置く。
+const AVATARS_BASE = ['🦞','🐱','🐶','🦊','🐻','🐼','🐸','🐧','🦉','🐙','🦄','🐝','🌸','⭐','🍎','🍣']   // 初期（2026-07-16〜11-30）
+const AVATARS_XMAS = ['🦞','🐱','🐶','🦊','🐻','🐼','🐧','🦉','🦄','🦌','🎅','🎄','⛄','🌟','🍰','🍣']   // クリスマス（2026 年のみ）：🌸🍎🐝🐙🐸 を外し ⭐→🌟
+const XMAS_END = new Date(2026, 11, 26)   // 端末の時刻で 2026-12-26 0:00 から初期に戻る（今シーズン限り・来年は自動では出ない）
+const AVATARS = Date.now() < XMAS_END.getTime() ? AVATARS_XMAS : AVATARS_BASE
 // 初見の初期名：お茶 × サメ映画テイスト（基本あったか・たまに竜巻）。名前も絵文字も初回だけランダムに入れる（編集可）。
 const TEA_MOD_COZY = ['朝の','昼下がりの','夜の','3時の','真夜中の','明け方の','週末の','雨の日の','こたつの','ひなたの','ゆげの','ほかほかの','あつあつの','できたての','ぬるめの','1杯目の','おかわり','2煎目の','ラストの','のこりの','まったりした','ねむけの','ほっと一息の','いつもの']
 const TEA_MOD_CHAOS = ['竜巻の','深海の','宇宙の','火山の','覚醒の','禁断の','伝説の','最強の','封印されし','メガ・','ゾンビ・','5つ首の']
@@ -2974,6 +2988,7 @@ if (!savedRaw) { profile.name = randomTeaName(); profile.emoji = pickRand(AVATAR
 // 折りたたみヘッダに現在の絵文字＋名前を映す（閉じていても誰か分かるように）
 const renderProfileSummary = () => {
   $('pfEmoji').textContent = profile.emoji || '🙂'
+  $('pfPreview').textContent = profile.emoji || '🙂'   // 名前の欄の左（開いたとき）
   $('pfName').textContent = profile.name || '名前・アバターを設定'
 }
 
