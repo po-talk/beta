@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ぽっと通話 × Nostr</title>
+<link rel="icon" type="image/png" href="img/potalk-po-favicon.png">
+<style>
+/* 色は Omarchy の Starship テーマ（~/.local/state/omarchy/current/theme/colors.toml）から */
+:root{
+  --bg:#1c1c1e; --bg-dark:#161618; --bg-darker:#0e0e10; --bg-light:#2c2c2e;
+  --fg:#f5f5f7; --fg-dim:#b8b8be; --muted:#a8a8ae; --sel:#3a3a3c;
+  --accent:#ff9f0a; --accent2:#ffb340; --red:#ff5f4a; --yellow:#ffc27a;
+  --cyan:#a6dcef; --blue:#8fb8de; --magenta:#ff8fa3; --teal:#00e5cc;
+  --mono:"JetBrainsMono Nerd Font","JetBrains Mono","Noto Sans Mono CJK JP",monospace;
+  --sans:"Noto Sans CJK JP","Noto Sans JP",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg-darker);color:var(--fg);overflow:hidden;font-family:var(--sans)}
+#viewport{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+/* 1600x1000（16:10）の舞台を画面に合わせて拡大縮小する */
+#stage{width:1600px;height:1000px;position:relative;flex:none;transform-origin:center center;background:var(--bg);overflow:hidden}
+.slide{position:absolute;inset:0;padding:90px 110px 120px;display:none;flex-direction:column}
+.slide.on{display:flex;animation:in .25s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* 見出し：ターミナルのプロンプト＋大きな日本語 */
+.prompt{font-family:var(--mono);font-size:30px;color:var(--muted);margin-bottom:18px}
+.prompt b{color:var(--accent);font-weight:700}
+.prompt i{font-style:normal;color:var(--cyan)}
+h1{font-size:96px;font-weight:900;line-height:1.15;letter-spacing:.01em}
+h2{font-size:68px;font-weight:900;line-height:1.2;margin-bottom:46px}
+h2 em,h1 em{font-style:normal;color:var(--accent)}
+p,li{font-size:40px;line-height:1.6}
+ul{list-style:none}
+ul li{position:relative;padding-left:1.4em;margin:.25em 0}
+ul li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-family:var(--mono)}
+.dim{color:var(--fg-dim)}
+.small{font-size:30px}
+code,.mono{font-family:var(--mono);color:var(--accent2);font-size:.9em}
+.row{display:flex;gap:60px;align-items:flex-start;flex:1;min-height:0}
+.col{flex:1;min-width:0}
+.shot{border-radius:16px;border:2px solid var(--sel);box-shadow:0 20px 60px #0008;display:block}
+.tag{display:inline-block;font-family:var(--mono);font-size:26px;padding:4px 16px;border-radius:8px;background:var(--bg-light);color:var(--cyan);margin-right:10px}
+
+/* 表 */
+table{border-collapse:collapse;width:100%;font-size:34px}
+td,th{padding:16px 20px;border-bottom:1px solid var(--sel);text-align:left;vertical-align:top}
+th{font-family:var(--mono);color:var(--muted);font-weight:400;font-size:26px}
+td:first-child{white-space:nowrap;font-weight:700}
+td .mono{font-size:28px}
+
+/* カード */
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.card{background:var(--bg-light);border-radius:14px;padding:28px 34px;border-left:6px solid var(--accent)}
+.card h3{font-size:40px;margin-bottom:8px}
+.card p{font-size:30px;line-height:1.5;color:var(--fg-dim)}
+.xcard{display:flex;align-items:center;gap:22px;padding:20px 28px}
+.xcard .avatar{border-radius:50%;object-fit:cover;flex:none;border:2px solid var(--sel)}
+.xcard.lg{padding:26px 30px}
+.xcard.lg .avatar{width:104px;height:104px;border:3px solid var(--accent)}
+.xcard.lg h3{font-size:38px;margin-bottom:4px}
+.xcard.lg p{font-size:30px}
+.xcard.md{padding:18px 26px;border-left-color:var(--muted);opacity:.88}
+.xcard.md .avatar{width:72px;height:72px}
+.xcard.md h3{font-size:28px;margin-bottom:2px}
+.xcard.md p{font-size:24px}
+.xcard.sm{padding:14px 24px;border-left-color:var(--sel);opacity:.72}
+.xcard.sm .avatar{width:50px;height:50px}
+.xcard.sm h3{font-size:24px;margin-bottom:2px}
+.xcard.sm p{font-size:21px}
+
+/* 表紙 */
+#title{padding:0;justify-content:flex-end}
+#title .bg{position:absolute;inset:0;z-index:0;background:url(img/bg-retro.jpg) center/cover;image-rendering:pixelated}
+#title .bg::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 55%,#0d1226cc 100%)}
+#title .inner{position:relative;z-index:1;padding:0 110px 150px}
+#title .event{font-family:var(--mono);font-size:30px;color:var(--accent);margin-bottom:24px}
+#title .title-hero{display:flex;align-items:center;gap:28px;flex-wrap:wrap}
+#title .logo-hero{height:132px;width:auto;display:block;filter:drop-shadow(0 8px 24px #000a)}
+#title .sub{font-size:44px;color:var(--fg);margin-top:26px;font-weight:500}
+
+/* ATOM Matrix の 5x5 LED */
+.atom{width:340px;height:340px;background:#e9e9ea;border-radius:34px;padding:36px;box-shadow:0 20px 60px #000a;display:grid;grid-template-columns:repeat(5,1fr);gap:16px}
+.atom span{border-radius:50%;background:#bbb}
+.atom.mute span.on{background:var(--red);box-shadow:0 0 22px var(--red)}
+.atom.live span.on{background:#34c759;box-shadow:0 0 22px #34c759}
+.legend{display:grid;grid-template-columns:auto 1fr;gap:10px 22px;font-size:30px;align-items:center;margin-top:20px}
+.dot{width:26px;height:26px;border-radius:50%;display:inline-block}
+
+/* 最後のスライド */
+.qr-card{height:620px;width:auto;border-radius:20px;border:2px solid #2a5d66;box-shadow:0 24px 70px #000a;display:block}
+
+/* 下のバー（Omarchy のバー風） */
+#bar{position:absolute;left:0;right:0;bottom:0;height:52px;background:var(--bg-dark);border-top:1px solid var(--sel);display:flex;align-items:center;justify-content:space-between;padding:0 28px;font-family:var(--mono);font-size:22px;color:var(--muted);z-index:5}
+#bar .ws{display:flex;gap:10px}
+#bar .ws span{width:28px;text-align:center;border-radius:6px;cursor:pointer}
+#bar .ws span:hover{background:var(--sel);color:var(--fg)}
+#bar .ws span.cur{background:var(--accent);color:var(--bg-darker);font-weight:700}
+#bar .ws span.done{color:var(--fg-dim)}
+#timer.warn{color:var(--yellow)} #timer.over{color:var(--red)}
+#title.on ~ #bar{background:transparent;border-color:transparent}
+</style>
+</head>
+<body>
+<div id="viewport"><div id="stage">
+
+<!-- 1 表紙 -->
+<section class="slide" id="title">
+  <div class="bg"></div>
+  <div class="inner">
+    <div class="event">❯ Nostrasia 2026 LT</div>
+    <h1 class="title-hero"><img src="img/potalk-logo.png" alt="ぽっと通話" class="logo-hero"> <em>×</em> Nostr</h1>
+    <div class="sub">公開リレーを借りてつくる、サーバのない音声通話</div>
+  </div>
+</section>
+
+<!-- 2 自己紹介 -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> whoami</div>
+  <h2>自己紹介 <span class="dim" style="font-size:44px;font-weight:500">（遅れてすみません🙏）</span></h2>
+  <div class="row">
+    <div class="col">
+      <ul class="small">
+        <li class="small">今日は<b>子ども向けプログラミングワークショップ</b>の帰りです</li>
+        <li class="small">ふだんは<b>研究したり遊んだりする仕事</b>をしています</li>
+        <li class="small">Omarchy（Linux）で、このスライドも動かしています</li>
+      </ul>
+      <div class="card xcard lg" style="margin-top:28px;border-left-color:var(--magenta)">
+        <img class="avatar" src="img/nostr-qramo.png" alt="qramo@potalk.app" style="border-color:var(--magenta)">
+        <div>
+          <p style="font-size:24px;color:var(--magenta);font-weight:700;margin-bottom:4px">Nostr（NIP-05 · #nostr初心者）</p>
+          <h3 class="mono" style="font-size:34px;margin-bottom:0">qramo@potalk.app</h3>
+        </div>
+      </div>
+    </div>
+    <div class="col" style="flex:.85">
+      <p style="font-size:30px;color:var(--accent);font-weight:700;margin-bottom:14px">𝕏 アカウントが 3 つあります</p>
+      <div class="card xcard lg" style="margin-bottom:18px"><img class="avatar" src="img/x-qraPo3.jpg" alt="@qraPo3"><div><h3 class="mono">@qraPo3</h3><p>ぽっと通話関連</p></div></div>
+      <div class="card xcard md" style="margin-bottom:16px"><img class="avatar" src="img/x-qramo046.jpg" alt="@qramo046"><div><h3 class="mono">@qramo046</h3><p>プライベート</p></div></div>
+      <div class="card xcard sm"><img class="avatar" src="img/x-qramo.jpg" alt="@qramo"><div><h3 class="mono">@qramo</h3><p>qramo 公式（長年運用）</p></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 今日の話 -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> cat <i>agenda.md</i></div>
+  <h2>今日の話</h2>
+  <ul>
+    <li>ぽっと通話ってなに？</li>
+    <li>どこに Nostr を使っているか</li>
+    <li>なぜ Nostr を選んだか</li>
+    <li>いま作っているもの：<em style="font-style:normal;color:var(--accent)">Nostr 経由の物理ミュートボタン</em></li>
+    <li>ご相談</li>
+  </ul>
+</section>
+
+<!-- 4 ぽっと通話とは -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> open <i>https://potalk.app/</i></div>
+  <div class="row">
+    <div class="col">
+      <h2><img src="img/potalk-logo.png" alt="ぽっと通話" style="height:82px;width:auto;vertical-align:-14px;margin-right:8px">って？</h2>
+      <ul>
+        <li>同じ部屋のリンクを開いた人どうしが、<b>そのまま音声通話</b></li>
+        <li>ブラウザだけ。アカウント登録なし</li>
+        <li>中身は <b>静的な HTML 1 枚</b></li>
+        <li>運営のサーバを<b>通信経路に置かない</b></li>
+      </ul>
+    </div>
+    <img class="shot" src="img/04-call.png" alt="通話中の画面" style="height:760px;margin-top:-40px">
+  </div>
+</section>
+
+<!-- 5 できること -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> potalk <i>--features</i></div>
+  <h2>ちょっとした機能も</h2>
+  <div class="row">
+    <div class="col">
+      <ul class="small">
+        <li class="small">通話中の部屋の一覧（ロビー）</li>
+        <li class="small">📣 配信部屋：配信者だけが話し、リスナーは聞くだけ</li>
+        <li class="small">💬 ひとこと・リアクション絵文字・おたより</li>
+        <li class="small">🔊 ひとことの読み上げ（ブラウザの中で音声合成）</li>
+        <li class="small">📇 名刺：𝕏・GitHub・<b>Nostr</b> で本人確認、<b>Zap</b> でお礼</li>
+      </ul>
+    </div>
+    <div class="col" style="flex:.9">
+      <img class="shot" src="img/02-lobby.png" alt="ロビーの画面" style="max-height:580px;width:auto;max-width:100%;margin:0 auto">
+    </div>
+  </div>
+</section>
+
+<!-- 6 どこに Nostr -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> grep -r <i>nostr</i> ./potalk</div>
+  <h2>どこに <em>Nostr</em> を使っている？</h2>
+  <table>
+    <tr><th>用途</th><th>中身</th><th>しくみ</th></tr>
+    <tr><td>相手探し</td><td>WebRTC のシグナリング</td><td><span class="mono">Trystero（nostr 戦略）・公開リレー 7 本</span></td></tr>
+    <tr><td>在室の公開</td><td>「この部屋に人がいる」</td><td><span class="mono">kind 20001 ephemeral・使い捨て鍵</span></td></tr>
+    <tr><td>本人確認</td><td>名刺の Nostr 認証</td><td><span class="mono">NIP-07 で署名・kind 30078</span></td></tr>
+    <tr><td>お礼</td><td>Zap</td><td><span class="mono">kind 0 の lud16 を照合</span></td></tr>
+    <tr><td>リモコン</td><td>物理ボタンでミュート</td><td><span class="mono">kind 20101・NIP-44 v2</span>（後で）</td></tr>
+  </table>
+  <p class="small dim" style="margin-top:28px">※ 音声そのものは WebRTC（基本 Cloudflare TURN 経由・E2E 暗号）。Nostr には流れません</p>
+</section>
+
+<!-- 7 構成図 -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> potalk <i>--architecture</i></div>
+  <h2>全体の形</h2>
+  <svg viewBox="0 0 1380 640" style="width:100%;flex:1;min-height:0" font-family="Noto Sans CJK JP" >
+    <defs>
+      <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#ff9f0a"/></marker>
+      <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#a6dcef"/></marker>
+    </defs>
+    <!-- リレー -->
+    <rect x="440" y="10" width="500" height="150" rx="18" fill="#2c2c2e" stroke="#ff9f0a" stroke-width="3"/>
+    <text x="690" y="70" text-anchor="middle" font-size="36" font-weight="900" fill="#f5f5f7">公開 Nostr リレー</text>
+    <text x="690" y="118" text-anchor="middle" font-size="24" fill="#c2c2c8" font-family="JetBrainsMono Nerd Font">yabu.me · x.kojira.io · notoshi …</text>
+    <!-- ブラウザ -->
+    <rect x="20" y="250" width="320" height="150" rx="18" fill="#2c2c2e" stroke="#3a3a3c" stroke-width="3"/>
+    <text x="180" y="320" text-anchor="middle" font-size="36" font-weight="900" fill="#f5f5f7">🧑 ブラウザ A</text>
+    <text x="180" y="365" text-anchor="middle" font-size="24" fill="#c2c2c8">HTML 1 枚</text>
+    <rect x="1040" y="250" width="320" height="150" rx="18" fill="#2c2c2e" stroke="#3a3a3c" stroke-width="3"/>
+    <text x="1200" y="320" text-anchor="middle" font-size="36" font-weight="900" fill="#f5f5f7">🧑 ブラウザ B</text>
+    <text x="1200" y="365" text-anchor="middle" font-size="24" fill="#c2c2c8">HTML 1 枚</text>
+    <!-- シグナリング -->
+    <path d="M250,245 L520,165" stroke="#ff9f0a" stroke-width="4" stroke-dasharray="12 8" fill="none" marker-start="url(#ar)" marker-end="url(#ar)"/>
+    <path d="M1130,245 L860,165" stroke="#ff9f0a" stroke-width="4" stroke-dasharray="12 8" fill="none" marker-start="url(#ar)" marker-end="url(#ar)"/>
+    <text x="300" y="185" font-size="26" fill="#ff9f0a" text-anchor="middle">相手探し・在室</text>
+    <text x="1080" y="185" font-size="26" fill="#ff9f0a" text-anchor="middle">相手探し・在室</text>
+    <!-- 音声 -->
+    <rect x="390" y="470" width="600" height="125" rx="18" fill="#2c2c2e" stroke="#a6dcef" stroke-width="3"/>
+    <text x="690" y="522" text-anchor="middle" font-size="32" font-weight="900" fill="#f5f5f7">Cloudflare TURN</text>
+    <text x="690" y="566" text-anchor="middle" font-size="23" fill="#c2c2c8">IP秘匿・接続性のため（DTLS-SRTP で中身は見えない）</text>
+    <path d="M180,405 L180,530 L385,530" stroke="#a6dcef" stroke-width="5" fill="none" marker-start="url(#ab)" marker-end="url(#ab)"/>
+    <path d="M1200,405 L1200,530 L995,530" stroke="#a6dcef" stroke-width="5" fill="none" marker-start="url(#ab)" marker-end="url(#ab)"/>
+    <text x="285" y="515" font-size="26" fill="#a6dcef" text-anchor="middle">音声（WebRTC）</text>
+    <!-- 運営 -->
+    <text x="690" y="300" text-anchor="middle" font-size="28" fill="#f5f5f7">運営が動かすのは</text>
+    <text x="690" y="345" text-anchor="middle" font-size="28" fill="#f5f5f7"><tspan fill="#ffb340" font-weight="900">ページを配る</tspan>ことと</text>
+    <text x="690" y="390" text-anchor="middle" font-size="28" fill="#f5f5f7"><tspan fill="#ffb340" font-weight="900">TURN の合鍵を渡す</tspan>ことだけ</text>
+  </svg>
+</section>
+
+<!-- 8 なぜ Nostr -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> why <i>nostr</i></div>
+  <h2>なぜ <em>Nostr</em>？</h2>
+  <div class="cards">
+    <div class="card"><h3>🧱 サーバを持たずに済む</h3><p>シグナリングを第三者の公開リレーに任せられる。運営は静的ページを配るだけ</p></div>
+    <div class="card"><h3>🌏 リレーがすでにたくさんある</h3><p>日本語圏のリレーも多い。1 本落ちても別のリレーで動く</p></div>
+    <div class="card"><h3>🔑 鍵をその場で作れる</h3><p>使い捨ての鍵で署名するだけ。アカウント登録が要らない</p></div>
+    <div class="card"><h3>⚡ ephemeral が通話に合う</h3><p>「いまいる」「いま押した」は保存しなくていい。kind 2xxxx がちょうどいい</p></div>
+  </div>
+</section>
+
+<!-- 9 公開リレーとのおつきあい -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> tail <i>CHANGELOG.md</i></div>
+  <h2>公開リレーとのおつきあい</h2>
+  <ul>
+    <li>ある日、部屋の取りこぼしを調べたら<br><b>使っていたリレー 5 本中 4 本が死んでいた</b> → 実測で入れ替え</li>
+    <li><span class="mono">x.kojira.io</span> を運用する kojira さんから PR をいただき、<br>告知の間隔が <b>5 秒 → 60 秒</b>に。リレーの負荷が大きく減った 🙏</li>
+    <li class="dim">借りている立場なので、負荷はできるだけ小さく</li>
+  </ul>
+</section>
+
+<!-- 10 物理ミュートボタン -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> git checkout <i>remote-button</i></div>
+  <h2>いま作っているもの：<em>物理ミュートボタン</em></h2>
+  <div class="row" style="align-items:center">
+    <div id="atom" class="atom mute"></div>
+    <div class="col">
+      <ul class="small">
+        <li class="small"><b>M5ATOM Matrix</b> のボタンを押すとミュート切り替え</li>
+        <li class="small">ページが裏のタブでも、スマホでも効く</li>
+        <li class="small">ボタン → <b>公開 Nostr リレー</b> → ブラウザ</li>
+        <li class="small">運営のサーバは増えない</li>
+      </ul>
+      <div class="legend">
+        <span class="dot" style="background:var(--red)"></span><span>ミュート中</span>
+        <span class="dot" style="background:#34c759"></span><span>マイクオン</span>
+        <span class="dot" style="background:var(--blue)"></span><span>通話外 ／ Wi-Fi 接続中</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 11 ボタンのしくみ -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> less <i>PROTOCOL.md §10.1</i></div>
+  <h2>ボタンのしくみ</h2>
+  <svg viewBox="0 0 1380 380" style="width:100%" font-family="Noto Sans CJK JP">
+    <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#ff9f0a"/></marker>
+    <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#a6dcef"/></marker></defs>
+    <rect x="10" y="90" width="300" height="150" rx="18" fill="#2c2c2e" stroke="#3a3a3c" stroke-width="3"/>
+    <text x="160" y="160" text-anchor="middle" font-size="34" font-weight="900" fill="#f5f5f7">🔘 ボタン</text>
+    <text x="160" y="205" text-anchor="middle" font-size="24" fill="#c2c2c8">ESP32 · Nostrduino</text>
+    <rect x="540" y="90" width="300" height="150" rx="18" fill="#2c2c2e" stroke="#ff9f0a" stroke-width="3"/>
+    <text x="690" y="160" text-anchor="middle" font-size="34" font-weight="900" fill="#f5f5f7">公開リレー</text>
+    <text x="690" y="205" text-anchor="middle" font-size="24" fill="#c2c2c8">3 本</text>
+    <rect x="1070" y="90" width="300" height="150" rx="18" fill="#2c2c2e" stroke="#3a3a3c" stroke-width="3"/>
+    <text x="1220" y="160" text-anchor="middle" font-size="34" font-weight="900" fill="#f5f5f7">🫖 ブラウザ</text>
+    <text x="1220" y="205" text-anchor="middle" font-size="24" fill="#c2c2c8">ぽっと通話</text>
+    <path d="M315,135 L535,135" stroke="#ff9f0a" stroke-width="4" marker-end="url(#a2)"/>
+    <path d="M845,135 L1065,135" stroke="#ff9f0a" stroke-width="4" marker-end="url(#a2)"/>
+    <text x="425" y="115" text-anchor="middle" font-size="26" fill="#ff9f0a">押した（toggle）</text>
+    <text x="955" y="115" text-anchor="middle" font-size="26" fill="#ff9f0a">イベント転送</text>
+    <path d="M1065,200 L845,200" stroke="#a6dcef" stroke-width="4" marker-end="url(#a3)"/>
+    <path d="M535,200 L315,200" stroke="#a6dcef" stroke-width="4" marker-end="url(#a3)"/>
+    <text x="955" y="242" text-anchor="middle" font-size="26" fill="#a6dcef">状態同期</text>
+    <text x="425" y="242" text-anchor="middle" font-size="26" fill="#a6dcef">いまの状態 → LED</text>
+  </svg>
+  <ul class="small" style="margin-top:10px">
+    <li class="small"><span class="tag">kind 20101</span>ephemeral。保存されない</li>
+    <li class="small"><span class="tag">NIP-44 v2</span>中身は暗号化。部屋の情報は載せない</li>
+    <li class="small"><span class="tag">pairing</span>16 文字のペアリングコードから、両方が<b>同じ鍵</b>を生成</li>
+  </ul>
+</section>
+
+<!-- 12 ご相談 -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> echo <i>"教えてください"</i></div>
+  <h2>これから と <em>ご相談</em></h2>
+  <div class="row">
+    <div class="col">
+      <p style="font-size:34px;color:var(--accent);font-weight:700;margin-bottom:10px">これから</p>
+      <ul class="small">
+        <li class="small">ボタンを固めて公開（ファームは薄く、ページが賢く）</li>
+        <li class="small">表示のない安い機器でもペアリングできるように</li>
+      </ul>
+    </div>
+    <div class="col">
+      <p style="font-size:34px;color:var(--accent);font-weight:700;margin-bottom:10px">ご指導いただけたら…</p>
+      <ul class="small">
+        <li class="small">自前でリレーを立てるべき？<br>公開リレーにどこまで甘えていい？</li>
+        <li class="small">kind 番号の選び方・ephemeral の作法</li>
+        <li class="small">こういう Nostr の使い方、ありですか？</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 13 おわり -->
+<section class="slide">
+  <div class="prompt"><b>❯</b> exit</div>
+  <div class="row" style="align-items:center">
+    <div class="col">
+      <h1>ありがとう<br>ございました</h1>
+      <img src="img/potalk-logo.png" alt="ぽっと通話" style="height:86px;width:auto;margin-top:34px;display:block">
+      <p style="margin-top:14px;font-family:var(--mono);color:var(--accent);font-size:48px">potalk.app</p>
+      <p style="margin-top:6px;font-family:var(--mono);color:var(--cyan);font-size:32px">Nostr: qramo@potalk.app</p>
+      <p class="dim small" style="margin-top:14px">このあと、ぜひ声をかけてください</p>
+    </div>
+    <img class="qr-card" src="img/qr-card.jpg" alt="ぽっと通話 Nostrasia2026 シェアカード（QRコード）">
+  </div>
+</section>
+
+<div id="bar">
+  <div class="ws" id="ws"></div>
+  <div style="display:flex;align-items:center;gap:10px"><img src="img/potalk-po-favicon.png" alt="" style="height:28px;width:auto">ぽっと通話 × Nostr</div>
+  <div><span id="timer" title="t で開始・停止、r で 0 に">⏱ 0:00</span>　<span id="clock"></span></div>
+</div>
+
+</div></div>
+<script>
+(function(){
+  var stage=document.getElementById('stage');
+  var slides=[].slice.call(document.querySelectorAll('.slide'));
+  var ws=document.getElementById('ws');
+  var cur=0;
+
+  // ATOM の LED（マイクの絵）
+  var mic=[0,1,1,1,0, 0,1,1,1,0, 0,1,1,1,0, 1,0,1,0,1, 0,1,1,1,0];
+  var atom=document.getElementById('atom');
+  function toggleAtom(){atom.classList.toggle('mute');atom.classList.toggle('live');}
+  mic.forEach(function(v){var s=document.createElement('span');if(v)s.className='on';atom.appendChild(s);});
+  atom.addEventListener('click',function(e){e.stopPropagation();toggleAtom();});
+
+  // LT 用タイマー（5 分で赤）
+  var LIMIT=5*60, t0=null, acc=0, tEl=document.getElementById('timer'), cEl=document.getElementById('clock');
+  function sec(){return acc+(t0?(Date.now()-t0)/1000:0);}
+  function tick(){
+    var s=Math.floor(sec());
+    tEl.textContent=(t0?'⏱ ':'⏸ ')+Math.floor(s/60)+':'+('0'+s%60).slice(-2);
+    tEl.className=s>=LIMIT?'over':(s>=LIMIT-60?'warn':'');
+    var d=new Date();cEl.textContent=d.getHours()+':'+('0'+d.getMinutes()).slice(-2);
+  }
+  setInterval(tick,500);
+
+  document.getElementById('bar').addEventListener('click',function(e){e.stopPropagation();});
+  slides.forEach(function(_,i){
+    var s=document.createElement('span');
+    s.textContent=i+1;
+    s.addEventListener('click',function(){go(i,true);});
+    ws.appendChild(s);
+  });
+
+  function fit(){
+    var k=Math.min(innerWidth/1600,innerHeight/1000);
+    stage.style.transform='scale('+k+')';
+  }
+  function go(n,fromUser){
+    cur=Math.max(0,Math.min(slides.length-1,n));
+    slides.forEach(function(s,i){s.classList.toggle('on',i===cur);});
+    [].forEach.call(ws.children,function(s,i){s.className=i===cur?'cur':(i<cur?'done':'');});
+    if(fromUser&&!t0&&cur===1&&acc===0){t0=Date.now();tick();}
+    try{history.replaceState(null,'','#'+(cur+1));}catch(e){}
+  }
+
+  addEventListener('keydown',function(e){
+    var k=e.key;
+    if(k==='ArrowRight'||k===' '||k==='PageDown'||k==='Enter'||k==='l'||k==='j')go(cur+1,true);
+    else if(k==='ArrowLeft'||k==='PageUp'||k==='Backspace'||k==='h'||k==='k')go(cur-1,true);
+    else if(k==='Home')go(0,true);
+    else if(k==='End')go(slides.length-1,true);
+    else if(k==='m')toggleAtom();
+    else if(k==='f'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();}
+    else if(k==='t'){if(t0){acc=sec();t0=null;}else t0=Date.now();}
+    else if(k==='r'){acc=0;t0=null;}
+    else return;
+    e.preventDefault();tick();
+  });
+  document.addEventListener('click',function(e){go(e.clientX>innerWidth/3?cur+1:cur-1,true);});
+  addEventListener('resize',fit);
+  fit();
+  go((parseInt(location.hash.slice(1),10)||1)-1);
+  tick();
+})();
+</script>
+</body>
+</html>

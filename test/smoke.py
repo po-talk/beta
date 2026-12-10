@@ -4481,6 +4481,30 @@ def T106(r, room):
             % (joined, started, summary, sane, stopped, errs or 'なし'))
 
 
+def T107(r, room):
+    """ぽちっと通話の部屋は既定では並べない（v0.16.36）：チェックを入れると末尾に 🔘 で並び、外すと消える・設定は読み込み直しても残る。
+    ぽちっと通話の在室は公開リレーから読む（常駐のボットの部屋がいつもある前提）。オフの間は購読も張らない"""
+    t = r.open_tab()
+    t.eval("localStorage.removeItem('pot-call-lobby-ptt')"); t.call('Page.reload'); time.sleep(1); t.wait_for("typeof document.getElementById('lobbyPttOpt').onchange === 'function'", timeout=SHORT)
+    n = "document.querySelectorAll('#lobbyList .ptt-room').length"
+    off_default = t.eval("document.getElementById('lobbyPttOpt').checked") is False
+    time.sleep(8)
+    none_when_off = t.eval(n) == 0
+    t.eval("(() => { const b = document.getElementById('lobbyPttOpt'); b.checked = true; b.onchange({ target: b }) })()")
+    shown = bool(t.wait_for(n + " > 0", timeout=30))
+    saved = t.eval("localStorage.getItem('pot-call-lobby-ptt')")
+    t.call('Page.reload'); time.sleep(1); t.wait_for("typeof document.getElementById('lobbyPttOpt').onchange === 'function'", timeout=SHORT)
+    kept = t.eval("document.getElementById('lobbyPttOpt').checked") is True and bool(t.wait_for(n + " > 0", timeout=30))
+    t.eval("(() => { const b = document.getElementById('lobbyPttOpt'); b.checked = false; b.onchange({ target: b }) })()")
+    gone = bool(t.wait_for(n + " === 0", timeout=3))
+    t.eval("localStorage.removeItem('pot-call-lobby-ptt')")
+    errs = t.eval('__T.errors')
+    ok = off_default and none_when_off and shown and saved == '1' and kept and gone and not errs
+    r.check('T107', 'ぽちっと通話の部屋は既定では並べず、チェックで並ぶ', ok, 'pass',
+            '既定はオフ=%s / オフなら並ばない=%s / オンで並ぶ=%s / 保存=%r / 読み込み直しても残る=%s / 外すと消える=%s / エラー=%s'
+            % (off_default, none_when_off, shown, saved, kept, gone, errs or 'なし'))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--url', default=None, help='既定 http://localhost:<web-port>/')
@@ -4723,6 +4747,8 @@ def main():
             T105(r, room)
         if run('T106'):
             T106(r, room)
+        if run('T107'):
+            T107(r, room)
         if run('T89'):
             T89(r, room)
         if run('T90'):

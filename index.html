@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  ぽっと通話〈実験版〉 v0.16.35
+  ぽっと通話〈実験版〉 v0.16.36
   同じ部屋名を開いた人どうしが、ブラウザだけで声でつながるミニ通話アプリ。
   サーバは持たない（相手発見＝公開Nostrリレー／音声＝WebRTC・Cloudflare TURN経由）。
   ビルドもパッケージも無く、この1ファイルで完結する。GitHub Pages で配信。
@@ -1704,6 +1704,8 @@
   </div>
   <div class="lobby-status" id="lobbyStatus">🛰 ロビーに接続中…</div>
   <div class="lobby-list" id="lobbyList"></div>
+  <!-- ぽちっと通話の部屋は既定では並べない（v0.16.36・利用者）。オンにした人だけ一覧の末尾に 🔘 で出る -->
+  <label class="snd-opt"><input type="checkbox" id="lobbyPttOpt"> 🔘 ぽちっと通話の部屋も並べる</label>
   <!-- 知らせの制約（このタブを開いている間だけ）は、いつも出す注記ではなく 🔔 をオンにした瞬間に一度だけ（v0.16.17・PLAN-ui-text 原則 2） -->
   <label class="snd-opt"><input type="checkbox" id="sndRoom"> 🔔 新しい部屋ができたら音で知らせる<span class="ntf-note" id="sndRoomNote"></span></label>
   <label class="snd-opt" id="ntfRoomOpt" hidden><input type="checkbox" id="ntfRoom"> 📢 パソコンの通知でも知らせる<span class="ntf-note" id="ntfRoomNote"></span></label>
@@ -2079,7 +2081,7 @@ window.__potPending = () => { try { return pendingPeers().map(p => p.name || p.i
 // ───────────────────────────────────────────────────────────────────────────
 // 版。**ここが唯一の定義**（画面表示もここから入れる）。ファイル冒頭のコメントにも同じ番号が
 // 書いてあるので、上げるときは両方直すこと（食い違いは test/smoke.py の T15 が検出する）。
-const APP_VERSION = 'v0.16.35'
+const APP_VERSION = 'v0.16.36'
 
 // ─── 節マニフェスト（目次・出現順） ───────────────────────────────────────
 // このファイルは下のバナーコメントで探せる。バナーは実務の目録としてそのまま保つ。
@@ -9046,6 +9048,9 @@ const presences = new Map()  // 発信者peerId → {room, name, emoji, muted, s
 // 向こうは在室を Nostr の公開リレーへ直接流している（kind 29334・#x タグ・6 秒ごと・20 秒で失効）ので、ロビーはそれを読むだけ。
 // こちらからは何も送らない。部屋はタップで /ptt/?r=<部屋> に移る（同じ部屋に入る＝向こうの人とも話せる）
 const pttRooms = new Map()
+// 一覧に並べるかどうか（v0.16.36・利用者「既定はオフ・チェックを入れると並ぶ」）。オフの間は購読も張らない＝リレーに問い合わせない
+const LOBBY_PTT_KEY = 'pot-call-lobby-ptt'
+let lobbyPtt = lsGet(LOBBY_PTT_KEY) === '1'   // 未保存＝オフ
 const PTT_KIND = 29334, PTT_TOPIC = 'pochitalk-presence-v1', PTT_EXPIRE_MS = 20000
 
 // 読み上げがオンか＝**配信部屋のオーナーのときだけ**真。ロビーに出す印（tt）と自分ぶんの在室で共用する
@@ -9414,6 +9419,7 @@ const settleLobbyHistory = async () => {
 // ─ ぽちっと通話の部屋（上の pttRooms）─ 部屋 → {people:[{name, talking}], tag}。失効したものは数えない
 const pttLive = () => {
   const out = new Map(), cut = Date.now() - PTT_EXPIRE_MS
+  if (!lobbyPtt) return out   // 並べない設定なら 0 部屋（つまみの数・「ありません」の判定も同じ）
   pttRooms.forEach((v, k) => {
     if (v.ts < cut) { pttRooms.delete(k); return }
     let r = out.get(v.ch)
@@ -9503,7 +9509,7 @@ const renderPttRooms = (list, ptt) => {
 // NOSTR_RELAYS を空にする（テストの在室を公開リレーへ流さない）書き換えの対象にしなくてよい
 let pttWatching = false
 const startPttWatch = async () => {
-  if (pttWatching) return
+  if (pttWatching || !lobbyPtt) return
   pttWatching = true
   try {
     const nt = await loadNostr()
@@ -9520,6 +9526,13 @@ const startPttWatch = async () => {
       }
     })
   } catch { pttWatching = false }
+}
+$('lobbyPttOpt').checked = lobbyPtt
+$('lobbyPttOpt').onchange = e => {
+  lobbyPtt = e.target.checked; lsSet(LOBBY_PTT_KEY, lobbyPtt ? '1' : '0')
+  if (!lobbyPtt) pttAskClear()   // 開いていた 2 択は畳む
+  if (lobbyPtt && lobbyRoom) startPttWatch()   // ロビーにつながっていれば今から受け取る（いなければ次につないだとき）
+  renderLobby()
 }
 // 一覧を、作り直した中身（box）に合わせる。**見た目が変わっていないカードは、今ある要素をそのまま残す**（v0.16.27）。
 // 在室の合図のたびに全部を入れ替えていたので（2 人の部屋 1 つでも毎秒 1〜2 回）、カーソルや指が乗っている最中の
@@ -9896,7 +9909,7 @@ const openLobby = async (again, status, soft = false) => {
       renderViewers()   // 出入りが無いまま grace が明けても人数が古いまま残らないように
     }, HEARTBEAT_MS)
     if (call.joinedId) sendHeartbeat()   // 通話中に入り直したら、自分の在室をすぐ出し直す
-    startPttWatch()
+    startPttWatch()   // 並べる設定のときだけ張る（あとでオンにしたら下の lobbyPttOpt が張る）
     renderLobby(); renderViewers()
     setTimeout(() => { renderLobby(); renderViewers() }, DISCOVER_MS + 200)   // 探索中の表示を切り替えるため
   } catch {

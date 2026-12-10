@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ぽっと通話の発表資料</title>
+<meta name="description" content="ぽっと通話について話した LT・発表のスライド置き場。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ぽっと通話の発表資料">
+<meta property="og:description" content="ぽっと通話について話した LT・発表のスライド置き場。">
+<meta property="og:url" content="https://potalk.app/talks/">
+<meta property="og:image" content="https://potalk.app/images/ogp.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://potalk.app/talks/">
+<link rel="icon" href="/favicon.ico" sizes="48x48 96x96">
+<link rel="apple-touch-icon" href="../images/apple-touch-icon.png">
+<script>if (!/^(potalk\.app|localhost|127\.0\.0\.1)$/.test(location.hostname)) location.replace('https://potalk.app' + location.pathname.replace(/^\/po_call/, '') + location.hash)</script>
+<!-- Cloudflare Web Analytics（Cookie不使用・匿名のアクセス測定） -->
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "e60980c17cde470c8eaf73907e312feb"}'></script>
+<!-- End Cloudflare Web Analytics -->
+<link rel="stylesheet" href="../common/docs.css">
+<style>
+  .wrap p{ max-width:none }
+  .talks{ display:grid; gap:16px; margin-top:20px }
+  .talk{ display:grid; grid-template-columns:240px 1fr; gap:18px; align-items:start }
+  @media (max-width:560px){ .talk{ grid-template-columns:1fr } }
+  .talk .cover{ display:block; border-radius:10px; overflow:hidden; border:1px solid var(--border); background:var(--panel); aspect-ratio:16/10 }
+  .talk .cover img{ display:block; width:100%; height:100%; object-fit:cover }
+  .talk h2{ font-size:19px; margin:0 }
+  .talk .meta{ font-size:14px; color:var(--note); margin:4px 0 8px }
+  .talk .links{ display:flex; flex-wrap:wrap; gap:8px; margin-top:12px }
+  .talk .btn{ min-height:40px; font-size:15px; padding:0 16px }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="nav" aria-label="案内">
+    <a class="brand" href="../">🫖 ぽっと通話</a>
+    <a href="../start/">はじめに</a>
+    <a href="../manual/">使い方</a>
+    <a href="../tech/">しくみ</a>
+    <a href="../about/">運営</a>
+  </nav>
+
+  <h1 style="margin-top:24px">発表資料</h1>
+  <p>ぽっと通話について人前で話したときのスライドです。新しいものが上です。</p>
+
+  <!-- 1 回の発表 = 1 つの article（新しいものを上に）。スライドは talks/<日付>-<短い名前>/ に置き、表紙は cover.jpg（1 枚目を 640×400 に縮小） -->
+  <div class="talks">
+    <article class="card talk">
+      <a class="cover" href="2026-11-29-nostrasia/"><img src="2026-11-29-nostrasia/cover.jpg" alt="スライドの表紙" loading="lazy"></a>
+      <div>
+        <h2>ぽっと通話 × Nostr：公開リレーを借りてつくる、サーバのない音声通話</h2>
+        <div class="meta"><time datetime="2026-11-29">2026年11月29日</time>・Nostrasia 2026（LT）</div>
+        <p>ぽっと通話のどこに Nostr を使っているか（相手探し・在室の公開・名刺の本人確認・Zap）、なぜ Nostr を選んだか、いま作っている Nostr 経由の物理ミュートボタンの話。</p>
+        <div class="links">
+          <a class="btn" href="2026-11-29-nostrasia/">スライドを開く</a>
+          <span class="small" style="align-self:center;color:var(--note)">クリック・タップ・矢印キーでめくれます</span>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <footer class="foot">
+    <span>🫖 ぽっと通話〈実験版〉</span>
+    <a href="../">ぽっと通話を開く</a>
+    <a href="../start/">はじめに</a>
+    <a href="../manual/">使い方</a>
+    <a href="../tech/">しくみ</a>
+    <a href="../about/">運営</a>
+    <a href="https://github.com/po-talk/po-talk.github.io">GitHub</a>
+  </footer>
+</div>
+</body>
+</html>
