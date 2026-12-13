@@ -3784,8 +3784,12 @@ def T60(r, room):
     BGM を選んでいる人はそのまま（音楽を奪わない）。
     """
     name = room + 'CBGM'
+    # BGM の設定は読み込みのときに読む（bgmKind）。書いたら読み込み直す（でないと前のテストが残した値で始まり、単独では落ちていた）
+    def bgm_set(t, js):
+        t.eval(js); t.call('Page.reload'); time.sleep(0.5); t.wait_for(BOOTED, timeout=SHORT)
+        t.eval("localStorage.setItem('pot-call-hide-help','1'); document.querySelectorAll('dialog[open]').forEach(d => d.close())")
     a = r.open_tab()      # 先客（最古）
-    a.eval("localStorage.setItem('pot-call-bgm','tune')")
+    bgm_set(a, "localStorage.setItem('pot-call-bgm','tune')")
     r.join(a, name)
     if not a.wait_for("!document.getElementById('tabs').hidden", timeout=DISCOVER):
         r.check('T60', 'BGM 引き継ぎ（雑談部屋）', False, 'pass', '先客が入れなかった')
@@ -3793,12 +3797,12 @@ def T60(r, room):
     a_tune = a.eval("document.getElementById('bgmTune').checked")
     # 新入り b は BGM「なし」→ 先客の「軽快な音楽」をもらう
     b = r.open_tab()
-    b.eval("localStorage.removeItem('pot-call-bgm')")   # なし（既定）
+    bgm_set(b, "localStorage.removeItem('pot-call-bgm')")   # なし（既定）
     r.join(b, name)
     b_adopt = b.wait_for("document.getElementById('bgmTune').checked", timeout=DISCOVER + 5)
     # 新入り c は「焚き火」を選んでいる → もらわず自分のまま（音楽を奪わない）
     c = r.open_tab()
-    c.eval("localStorage.setItem('pot-call-bgm','fire')")
+    bgm_set(c, "localStorage.setItem('pot-call-bgm','fire')")
     r.join(c, name)
     c.wait_for('%s >= 3' % MEMBERS, timeout=DISCOVER)
     time.sleep(2.5)
