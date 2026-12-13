@@ -4505,6 +4505,57 @@ def T107(r, room):
             % (off_default, none_when_off, shown, saved, kept, gone, errs or 'なし'))
 
 
+def T108(r, room):
+    """線を引く（v0.16.37）：ひとりで静かな部屋（開いて 4 時間以上、または 30 分以上・2 分無音・タグなし）は線の下へ。
+    線の下の 1 部屋目は全部・2 部屋目は半分・「もっとみる」で開く。誰も喋っていなければ「部屋を作って待ってみませんか？」。
+    線の下の部屋はタブの題名の数に入れない。2 人になったら線の上に戻る。在室は __potLobbyFake で作る"""
+    F = r"""(() => { const f = window.__potLobbyRank.fold, F = o => Object.assign({ n: 1, silentMs: 0, tagged: false, ageSec: 600 }, o)
+      return JSON.stringify([
+        f(F({ ageSec: 5 * 3600 }), false, false),                                   // A：4 時間超
+        f(F({ ageSec: 5 * 3600, tagged: true, silentMs: 0 }), false, false),        // A はタグ・声に関係なし
+        f(F({ ageSec: 3600, silentMs: 300000 }), false, false),                     // B
+        f(F({ ageSec: 3600, silentMs: 300000, tagged: true }), false, false),       // タグがあれば残る
+        f(F({ ageSec: 600, silentMs: 300000 }), false, false),                      // 作りたては残る
+        f(F({ n: 2, ageSec: 9 * 3600, silentMs: 900000 }), false, false),           // 2 人なら残る
+        f(F({ ageSec: 60 }), true, false), f(F({ ageSec: 60 }), true, true)])       // 常設：🌱 には残す
+    })()"""
+    t = r.open_tab()
+    t.eval("localStorage.setItem('pot-call-hide-help','1'); localStorage.removeItem('pot-call-lobby-ptt'); document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    fn = json.loads(t.eval(F))
+    fn_ok = fn == [True, True, True, False, False, False, True, False]
+    t.wait_for("typeof window.__potLobbyFake === 'function' && !document.getElementById('lobbyStatus').textContent.includes('接続中')", timeout=DISCOVER + 20)
+    time.sleep(9)   # 探し終わるまで（DISCOVER_MS）
+    H = 3600
+    for i, el in enumerate((5 * H, 6 * H, 30 * H)):
+        t.eval("__potLobbyFake('fb%d', { room: 'T108bot%d%s'.slice(0, 16).padEnd(16, 'x'), rn: 'BOT%d', name: 'ぼっと%d', elapsed: %d })" % (i, i, room[:6], i, i, el))
+    kids = "[...document.getElementById('lobbyList').children].map(e => e.matches('button.room') ? 'R' : e.matches('.room-peek') ? 'P' : e.matches('.lobby-fold') ? 'F:' + e.textContent : e.className).join('|')"
+    shape1 = t.wait_for(kids + " === 'R|P|F:もっとみる（ほか 2 部屋）'", timeout=SHORT)
+    empty1 = t.eval("!document.getElementById('lobbyEmpty').hidden")
+    title1 = t.eval("document.title")
+    t.eval("document.getElementById('lobbyEmptyGo').click()")
+    opened = t.eval("document.getElementById('createBox').open") is True
+    # 人のいる部屋（開いて 1 分）が来たら線の上の先頭・誘いは消える・題名は 1 部屋
+    t.eval("__potLobbyFake('fh', { room: 'T108hum%sxxxxxxxxxxxx'.slice(0, 16), rn: 'ひと', name: 'ひと', elapsed: 60 })" % room[:5])
+    shape2 = t.wait_for(kids + " === 'R|R|P|F:もっとみる（ほか 2 部屋）'", timeout=SHORT)
+    first_h = t.eval("document.querySelector('#lobbyList > button.room .room-name').textContent.includes('ひと')")
+    empty2 = t.eval("document.getElementById('lobbyEmpty').hidden")
+    # headless のタブは「見ていない」扱いで 🔔 になることがある＝どちらでも「数えた」ことになる
+    title2 = t.wait_for("document.title.includes('1部屋で通話中') || document.title.startsWith('🔔')", timeout=SHORT)
+    # 開く・たたむ
+    t.eval("document.querySelector('#lobbyList .lobby-fold').click()")
+    shape3 = t.wait_for(kids + " === 'R|R|R|R|F:たたむ'", timeout=SHORT)
+    t.eval("document.querySelector('#lobbyList .lobby-fold').click()")
+    shape4 = t.wait_for(kids + " === 'R|R|P|F:もっとみる（ほか 2 部屋）'", timeout=SHORT)
+    # BOT の部屋に 2 人目が来たら線の上へ（すぐ）
+    t.eval("__potLobbyFake('fb0b', { room: 'T108bot0%s'.slice(0, 16).padEnd(16, 'x'), rn: 'BOT0', name: 'きたひと', elapsed: 30 })" % room[:6])
+    shape5 = t.wait_for(kids + " === 'R|R|R|P|F:もっとみる（ほか 1 部屋）'", timeout=SHORT)
+    errs = t.eval('__T.errors')
+    ok = fn_ok and shape1 and empty1 and '部屋で通話中' not in title1 and '🔔' not in title1 and opened and shape2 and first_h and empty2 and title2 and shape3 and shape4 and shape5 and not errs
+    r.check('T108', '一覧に線を引く：ひとりで静かな部屋は「もっとみる」の下・誰もいなければ部屋を作る誘い', ok, 'pass',
+            '判定=%s %s / BOT だけ=%s 誘い=%s 題名=%r / 誘いで部屋を作るが開く=%s / 人の部屋が先頭=%s %s 誘い消える=%s 題名=%s / 開く=%s たたむ=%s / 2人で上へ=%s / 今=%s / エラー=%s'
+            % (fn_ok, fn, bool(shape1), empty1, title1, opened, bool(shape2), first_h, empty2, bool(title2), bool(shape3), bool(shape4), bool(shape5), t.eval(kids), errs or 'なし'))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--url', default=None, help='既定 http://localhost:<web-port>/')
@@ -4749,6 +4800,8 @@ def main():
             T106(r, room)
         if run('T107'):
             T107(r, room)
+        if run('T108'):
+            T108(r, room)
         if run('T89'):
             T89(r, room)
         if run('T90'):

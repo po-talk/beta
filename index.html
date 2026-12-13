@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  ぽっと通話〈実験版〉 v0.16.36
+  ぽっと通話〈実験版〉 v0.16.37
   同じ部屋名を開いた人どうしが、ブラウザだけで声でつながるミニ通話アプリ。
   サーバは持たない（相手発見＝公開Nostrリレー／音声＝WebRTC・Cloudflare TURN経由）。
   ビルドもパッケージも無く、この1ファイルで完結する。GitHub Pages で配信。
@@ -1130,6 +1130,18 @@
   .lobby-head .retry-btn{ margin-left:auto }
   .lobby-status{ font-size:13px; color:var(--sub); margin-bottom:12px }
   .lobby-more{ font-size:12px; color:var(--note); padding:6px 2px }   /* 上限で省略した部屋数の注記 */
+  /* 誰も喋っていないときの誘い（v0.16.37）。文の続きに見えるリンク風のボタン */
+  .lobby-empty{ font-size:13px; color:var(--sub); margin-bottom:12px; line-height:1.7 }
+  .lobby-empty-go{ display:inline; width:auto; margin:0; padding:0; border:0; background:none; font:inherit; font-weight:700;
+    color:var(--link); text-decoration:underline; text-underline-offset:3px; cursor:pointer }
+  /* 線の下（v0.16.37）：2 部屋目は上だけ見せてぼかす。押すと開く（中のカードは押せない） */
+  .room-peek{ flex:none; max-height:52px; overflow:hidden; cursor:pointer;
+    -webkit-mask-image:linear-gradient(to bottom, #000 20%, transparent); mask-image:linear-gradient(to bottom, #000 20%, transparent) }
+  .room-peek .room{ pointer-events:none }
+  .lobby-fold{ flex:none; display:flex; align-items:center; gap:10px; width:100%; margin:0; padding:4px 0; border:0; background:none;
+    font-size:12.5px; font-weight:700; color:var(--sub); cursor:pointer }
+  .lobby-fold::before, .lobby-fold::after{ content:''; flex:1; border-top:1px dashed var(--border-soft) }
+  .lobby-fold:hover{ color:var(--link) }
   .lobby-viewers{ margin:12px 0 0; font-size:12.5px; color:var(--note) }
   .lobby-note{ margin:12px 0 0; font-size:12px; color:var(--note); line-height:1.6 }
   .legal{ width:100%; max-width:900px; margin:20px auto 0; text-align:center; font-size:11px; color:var(--legal); line-height:1.7 }
@@ -1703,6 +1715,8 @@
     <button id="lobbyClose" class="lobby-close" type="button" aria-label="部屋の一覧を閉じる"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="lobby-status" id="lobbyStatus">🛰 ロビーに接続中…</div>
+  <!-- 誰も喋っていないときの誘い（v0.16.37）。探し終わってから・部屋に入っていないときだけ出す -->
+  <div class="lobby-empty" id="lobbyEmpty" hidden>いまは誰も喋っていません。<button type="button" id="lobbyEmptyGo" class="lobby-empty-go">🏠 部屋を作って待ってみませんか？</button></div>
   <div class="lobby-list" id="lobbyList"></div>
   <!-- ぽちっと通話の部屋は既定では並べない（v0.16.36・利用者）。オンにした人だけ一覧の末尾に 🔘 で出る -->
   <label class="snd-opt"><input type="checkbox" id="lobbyPttOpt"> 🔘 ぽちっと通話の部屋も並べる</label>
@@ -2081,7 +2095,7 @@ window.__potPending = () => { try { return pendingPeers().map(p => p.name || p.i
 // ───────────────────────────────────────────────────────────────────────────
 // 版。**ここが唯一の定義**（画面表示もここから入れる）。ファイル冒頭のコメントにも同じ番号が
 // 書いてあるので、上げるときは両方直すこと（食い違いは test/smoke.py の T15 が検出する）。
-const APP_VERSION = 'v0.16.36'
+const APP_VERSION = 'v0.16.37'
 
 // ─── 節マニフェスト（目次・出現順） ───────────────────────────────────────
 // このファイルは下のバナーコメントで探せる。バナーは実務の目録としてそのまま保つ。
@@ -9044,6 +9058,8 @@ const lobbyRenderSeen = new Map()   // 発信者peerId → 最後に一覧を描
 const lobbyRenderFlush = { t: null }   // 間引いた分をまとめて描き直すタイマー（取りこぼさない）
 const renderLobbyThrottled = peerId => throttleBy(lobbyRenderSeen, peerId, LOBBY_RENDER_MS, lobbyRenderFlush, renderLobby)
 const presences = new Map()  // 発信者peerId → {room, name, emoji, muted, stage, ts}
+// テスト用（T108）：在室の合図を 1 つ受け取ったことにする（何時間も開いている部屋を作れないので）
+window.__potLobbyFake = (peerId, v) => { presences.set(peerId, { name: '', emoji: '🙂', muted: false, stage: '', talk: 0, elapsed: 0, ...v, ts: Date.now() }); renderLobby() }
 // ぽちっと通話（/ptt/・リョータさんの pochittalk と同じ網）の在室。送り主の公開鍵 → {ch, name, talking, tag, by, ts}。
 // 向こうは在室を Nostr の公開リレーへ直接流している（kind 29334・#x タグ・6 秒ごと・20 秒で失効）ので、ロビーはそれを読むだけ。
 // こちらからは何も送らない。部屋はタップで /ptt/?r=<部屋> に移る（同じ部屋に入る＝向こうの人とも話せる）
@@ -9363,7 +9379,25 @@ const lobbyRankApply = (base, own, boost) => {
   const rest = base.filter(r => r !== own && !b.includes(r))
   return [...pin, ...rest.slice(0, 1), ...b, ...rest.slice(1)]
 }
-window.__potLobbyRank = { score: lobbyScore, base: lobbyRankBase, apply: lobbyRankApply }   // テスト用（T86）
+// ─ 線を引く（v0.16.37・利用者 2026-12-13）─ 新しく来た人の最初の画面が、BOT がひとりで何十時間もいる部屋ばかりにならないよう、
+// 「ひとりで静かな部屋」を一覧の下へ寄せて「もっとみる」で畳む。消しはしない（BOT の部屋は「いつでも誰かいる」価値がある）。
+// 誰が BOT かはアプリには分からない（在室の合図に印が無い・BOT は利用者のもので名乗らせられない）ので、様子で決める。
+//   ひとりの部屋が線の下へ行くのは、次のどちらか。2 人以上になったら線の上に戻る。自分のいる部屋は畳まない
+//   A. 開いて 4 時間以上（話していても、話題タグがあっても）＝喋り続ける BOT でも、線の上にいられるのは最初の 4 時間だけ
+//   B. 開いて 30 分以上・2 分以上の無音・話題タグなし＝作りたて（待っている人）と、タグを付けて待つ人は線の上に残る
+//   常設の部屋（ようこそ・やまびこ）はボットだけなら畳む。ただし見ている人が 🌱 なら畳まない（ようこそを見せたい）
+// 判定は自己申告の合図（話している強さ・タグ・経過時間）なので破れる。破られても A で 4 時間が上限、という作り。
+// ひとことは使わない：ロビーに届いていない（中身も「書いたか」も部屋の外へ流していない）し、表に出ない合図で並びを決めない
+const FOLD_OLD_SEC = 4 * 3600, FOLD_YOUNG_SEC = 30 * 60, FOLD_QUIET_MS = 120000
+const lobbyFoldOf = (f, standing, viewerSprout) => {
+  if (f.n !== 1) return false
+  if (standing) return !viewerSprout
+  return f.ageSec >= FOLD_OLD_SEC || (f.ageSec >= FOLD_YOUNG_SEC && f.silentMs >= FOLD_QUIET_MS && !f.tagged)
+}
+// 線の下にいる部屋。下へ移すのは並べ替えの時刻（25 秒ごと）か、初めて見た部屋のときだけ＝線をまたいで揺れない。
+// 上へ戻すのはすぐ（人が来た部屋を待たせない）。開いた状態は覚えない（読み込むたびに畳んだところから）
+let lobbyFold = new Set(), lobbyFoldKnown = new Set(), lobbyFoldOpen = false
+window.__potLobbyRank = { score: lobbyScore, base: lobbyRankBase, apply: lobbyRankApply, fold: lobbyFoldOf }   // テスト用（T86・T108）
 const lobbyTouched = () => { lobbyTouchAt = Date.now() }
 ;['pointerdown', 'pointermove', 'touchstart', 'wheel', 'scroll'].forEach(ev => $('lobbyList').addEventListener(ev, lobbyTouched, { passive: true }))
 // スマホの通話中のドロワー（CSS の body.lobby-open）。開くと履歴を 1 つ積み、ブラウザの「戻る」で閉じる
@@ -9598,11 +9632,22 @@ const renderLobby = () => {
   if (reorder) lobbyRankAt = now
   lobbyOrder = lobbyRankBase(lobbyOrder, score, reorder, asking)
   const names = lobbyRankApply(lobbyOrder, call.joinedId, viewerSprout ? Object.values(MOVED_ROOMS) : [])
+  // 線を引く（上の lobbyFoldOf）。並びは names のまま、線の上と下に分けるだけ
+  const foldNow = new Set(names.filter(r => r !== call.joinedId && lobbyFoldOf(feats.get(r), STANDING_ROOMS.has(r), viewerSprout)))
+  lobbyFold.forEach(r => { if (!foldNow.has(r)) lobbyFold.delete(r) })
+  foldNow.forEach(r => { if (reorder || !lobbyFoldKnown.has(r)) lobbyFold.add(r) })
+  lobbyFoldKnown = new Set(names)
+  const above = names.filter(r => !lobbyFold.has(r)), below = names.filter(r => lobbyFold.has(r))
   // ロビーに入った直後はまだ誰も見つけていないだけなので「ありません」と断定しない。
   // 相手の発見（Nostrでの合流＋WebRTCの確立）に数秒かかるため、その間は探索中と出す。
   const ptt = pttLive()
-  status.textContent = names.length || ptt.size ? ''
-    : (Date.now() - lobbySince < DISCOVER_MS ? '🛰 通話中の部屋を探しています…' : 'いま通話中の部屋はありません')
+  const discovering = Date.now() - lobbySince < DISCOVER_MS
+  // 誰も喋っていない＝線の上に、人のいそうな部屋が無い（🌱 に見せている常設の部屋のボットだけ、は数えない）。
+  // 探し終わってから・部屋に入っていないときだけ「部屋を作って待ってみませんか？」と誘う（探している最中に誘うと人が分かれる）
+  const nobody = !above.some(r => !(STANDING_ROOMS.has(r) && byRoom.get(r).length === 1)) && !ptt.size
+  $('lobbyEmpty').hidden = !(nobody && !discovering && !call.joinedId)
+  status.textContent = !$('lobbyEmpty').hidden || names.length || ptt.size ? ''
+    : (discovering ? '🛰 通話中の部屋を探しています…' : 'いま通話中の部屋はありません')
   roomFloor.forEach((_, r) => { if (!byRoom.has(r)) roomFloor.delete(r) })   // 消えた部屋の記憶を捨てる
   // 新しい部屋の音：探索期間（DISCOVER_MS）は既存部屋を黙って覚えるだけ。以降に初めて現れた部屋だけ鳴らす。
   // 自分の部屋は除外。消えた部屋は忘れるので、再び立てば改めて鳴る（＝死活監視向き）。
@@ -9611,7 +9656,9 @@ const renderLobby = () => {
   // ★常設の部屋（案内役・やまびこ＝ボットが 24 時間いる）は、**ボット以外の人がいるときだけ**「通話中」と数える。
   //   そうしないと題名の印が常時点灯し、ボットの再起動のたびに「通話が始まりました」が鳴る。人が入った瞬間は
   //   「話し相手がいる」合図なので、その時点を新しい部屋として知らせる（v0.15.31）
-  const live = new Set(names.filter(r => !STANDING_ROOMS.has(r) || byRoom.get(r).length > 1))
+  // 線の下の部屋（ひとりで静かな部屋）も数えない（v0.16.37）＝BOT の部屋だけでタブが「3部屋で通話中」にならない。
+  //   人が入って線の上に戻った瞬間が「話し相手がいる」合図なので、そこで新しい部屋として知らせる（常設の部屋と同じ考え）
+  const live = new Set(names.filter(r => !lobbyFold.has(r) && (!STANDING_ROOMS.has(r) || byRoom.get(r).length > 1)))
   const seeded = Date.now() - lobbySince >= DISCOVER_MS
   const fresh = []
   live.forEach(r => {
@@ -9635,7 +9682,7 @@ const renderLobby = () => {
   tabRooms = [...live].filter(r => r !== call.joinedId).length
   if (!tabRooms) tabFresh = false   // もう終わった部屋を「🔔 新しい部屋」と言い続けない
   renderTabMark()
-  names.slice(0, LOBBY_MAX_ROOMS).forEach(room => {
+  const addCard = (room, list) => {
     const people = byRoom.get(room)
     // 活発さ＝その部屋の誰かが話していれば、その最大値。内側のリングの濃さで示す
     const act = Math.max(0, ...people.map(p => p.talk || 0))
@@ -9752,14 +9799,32 @@ const renderLobby = () => {
       no.onclick = lobbyAskClear
       ask.append(yes, no); askOver(list, btn, ask, room)
     }
-  })
+  }
+  // 線の上は全部。線の下は、畳んでいる間は 1 部屋目を全部・2 部屋目を半分だけ見せて「もっとみる」（利用者の「1.5 部屋」）
+  const shown = [...above, ...(lobbyFoldOpen ? below : below.slice(0, 1))].slice(0, LOBBY_MAX_ROOMS)
+  shown.forEach(room => addCard(room, list))
+  if (below.length >= 2 && shown.length < LOBBY_MAX_ROOMS) {
+    if (!lobbyFoldOpen) {
+      // 半分のカードは押せない（半端に見えている部屋に入らない）。押すと畳みが開く。読み上げには出さない（下のボタンと同じ意味）
+      const peek = document.createElement('div'); peek.className = 'room-peek'; peek._k = 'peek:' + below[1]
+      peek.setAttribute('aria-hidden', 'true')
+      addCard(below[1], peek)
+      peek.onclick = () => lobbyFoldSet(true)
+      list.append(peek)
+    }
+    const fold = document.createElement('button'); fold.type = 'button'; fold.className = 'lobby-fold'; fold._k = 'fold'
+    fold.textContent = lobbyFoldOpen ? 'たたむ' : 'もっとみる（ほか ' + (below.length - 1) + ' 部屋）'
+    fold.setAttribute('aria-expanded', String(lobbyFoldOpen))
+    fold.onclick = () => lobbyFoldSet(!lobbyFoldOpen)
+    list.append(fold)
+  }
   renderPttRooms(list, ptt)
   $('lobbyTabN').textContent = (names.length + ptt.size) || ''   // 右端のつまみの部屋数（自分の部屋も数える）
   // 省略したぶんは黙って消さずに件数だけ知らせる（「全部出ている」と誤解させないため）
-  if (names.length > LOBBY_MAX_ROOMS) {
+  if (above.length + (lobbyFoldOpen ? below.length : 0) > LOBBY_MAX_ROOMS) {
     const more = document.createElement('div')
     more.className = 'lobby-more'
-    more.textContent = 'ほか ' + (names.length - LOBBY_MAX_ROOMS) + ' 部屋（多すぎるため省略しています）'
+    more.textContent = 'ほか ' + (above.length + (lobbyFoldOpen ? below.length : 0) - LOBBY_MAX_ROOMS) + ' 部屋（多すぎるため省略しています）'
     list.append(more)
   }
   lobbyPatch(real, list)
@@ -9771,6 +9836,18 @@ const renderLobby = () => {
 // ロビーのタップの確認は**ページ内の2択**（v0.14.3・confirm() 不可の理由は #leaveConfirm のコメント）。
 // タップした部屋のカードに重ねて出す（目線がその部屋にある・下端の部屋でもはみ出さない）。出るのは1つだけ。もう一度押すか
 // 「やめる」か 8 秒放置で畳む。一覧は在室のたびに描き直されるので、状態（lobbyAsk）から毎回描く。
+// 「もっとみる」の開閉。畳むときは一覧の中のそのボタンが見える所へ（長い一覧の下で押したとき、上へ飛ばされたように見せない）
+const lobbyFoldSet = open => {
+  lobbyFoldOpen = open; lobbyTouched(); renderLobby()
+  if (!open) requestAnimationFrame(() => document.querySelector('#lobbyList .lobby-fold')?.scrollIntoView({ block: 'nearest' }))
+}
+// 「部屋を作って待ってみませんか？」＝「部屋を作る」を開いて部屋名の欄へ（作るのは本人＝ここでは入らない）
+$('lobbyEmptyGo').onclick = () => {
+  const box = $('createBox')
+  if (!box.open) box.open = true
+  box.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  roomInput.focus({ preventScroll: true })
+}
 let lobbyAsk = null, lobbyAskTimer = null
 const lobbyAskClear = () => { clearTimeout(lobbyAskTimer); askSlid = null; if (lobbyAsk) { lobbyAsk = null; renderLobby() } }
 const askRoom = (room, name) => {
