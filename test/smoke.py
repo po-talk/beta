@@ -4603,6 +4603,29 @@ def T109(r, room):
         except Exception: pass
 
 
+def T110(r, room):
+    """「最後に話してから何秒か」（qs・v0.16.39）：開いたばかりのページでも、qs が 2 分を超えた 30 分以上の部屋は最初から線の下。
+    qs が短い部屋と、qs を送ってこない古い版の部屋は（見始めて 2 分までは）線の上"""
+    t = r.open_tab()
+    t.eval("localStorage.setItem('pot-call-hide-help','1'); localStorage.removeItem('pot-call-lobby-ptt'); document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    t.wait_for("typeof window.__potLobbyFake === 'function' && !document.getElementById('lobbyStatus').textContent.includes('接続中')", timeout=DISCOVER + 20)
+    time.sleep(1)
+    rid = lambda k: ("'T110%s%s'.slice(0, 16).padEnd(16, 'x')" % (k, room[:6]))
+    t.eval("__potLobbyFake('q1', { room: %s, rn: 'しずか', name: 'しずか', elapsed: 3600, qs: 600 })" % rid('a'))
+    t.eval("__potLobbyFake('q2', { room: %s, rn: 'さっき', name: 'さっき', elapsed: 3600, qs: 5 })" % rid('b'))
+    t.eval("__potLobbyFake('q3', { room: %s, rn: 'ふるい', name: 'ふるい', elapsed: 3600 })" % rid('c'))
+    t.eval("__potLobbyFake('q4', { room: %s, rn: 'もっとしずか', name: 'もっとしずか', elapsed: 3600, qs: 900 })" % rid('d'))
+    # 線の上＝さっき・ふるい、線の下＝しずか・もっとしずか（2 部屋目は半分）→「もっとみる（ほか 1 部屋）」
+    kids = "[...document.getElementById('lobbyList').children].map(e => e.matches('button.room') ? e.querySelector('.room-name').textContent.replace(/^\\S+ /, '') : e.matches('.room-peek') ? 'P' : e.matches('.lobby-fold') ? 'F' : '?').join('|')"
+    got = t.wait_for(kids + ".split('|').length === 5", timeout=SHORT) and t.eval(kids)
+    parts = got.split('|') if got else []
+    ok_shape = len(parts) == 5 and set(parts[:2]) == {'さっき', 'ふるい'} and parts[2] in ('しずか', 'もっとしずか') and parts[3:] == ['P', 'F']
+    errs = t.eval('__T.errors')
+    ok = ok_shape and not errs
+    r.check('T110', '最後に話してから何秒か：開いた直後でも、ずっと黙っている部屋は線の下', ok, 'pass',
+            '並び=%r（上：さっき・ふるい／下：しずか系）/ エラー=%s' % (got, errs or 'なし'))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--url', default=None, help='既定 http://localhost:<web-port>/')
@@ -4851,6 +4874,8 @@ def main():
             T108(r, room)
         if run('T109'):
             T109(r, room)
+        if run('T110'):
+            T110(r, room)
         if run('T89'):
             T89(r, room)
         if run('T90'):
