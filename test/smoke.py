@@ -4543,7 +4543,8 @@ def T108(r, room):
     title2 = t.wait_for("document.title.includes('1部屋で通話中') || document.title.startsWith('🔔')", timeout=SHORT)
     # 開く・たたむ
     t.eval("document.querySelector('#lobbyList .lobby-fold').click()")
-    shape3 = t.wait_for(kids + " === 'R|R|R|R|F:たたむ'", timeout=SHORT)
+    # 開くと「たたむ」は押した場所（線の下の 1 部屋目のすぐ下）に残る
+    shape3 = t.wait_for(kids + " === 'R|R|F:たたむ|R|R'", timeout=SHORT)
     t.eval("document.querySelector('#lobbyList .lobby-fold').click()")
     shape4 = t.wait_for(kids + " === 'R|R|P|F:もっとみる（ほか 2 部屋）'", timeout=SHORT)
     # BOT の部屋に 2 人目が来たら線の上へ（すぐ）

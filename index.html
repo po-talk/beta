@@ -9801,8 +9801,17 @@ const renderLobby = () => {
     }
   }
   // 線の上は全部。線の下は、畳んでいる間は 1 部屋目を全部・2 部屋目を半分だけ見せて「もっとみる」（利用者の「1.5 部屋」）
-  const shown = [...above, ...(lobbyFoldOpen ? below : below.slice(0, 1))].slice(0, LOBBY_MAX_ROOMS)
+  // 開いたら、線（「たたむ」）は押した場所に残し、その下に残りを並べる＝押した指の下でボタンが逃げない。
+  // 長い一覧の末尾まで見た人のために、末尾にも「たたむ」を置く（利用者 12-13「畳む方法がない」：末尾だけでは見つからない）
+  const shown = [...above, ...below.slice(0, 1)].slice(0, LOBBY_MAX_ROOMS)
   shown.forEach(room => addCard(room, list))
+  const foldBtn = (key, open) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'lobby-fold'; b._k = key
+    b.textContent = open ? 'たたむ' : 'もっとみる（ほか ' + (below.length - 1) + ' 部屋）'
+    b.setAttribute('aria-expanded', String(open))
+    b.onclick = () => lobbyFoldSet(!open)
+    return b
+  }
   if (below.length >= 2 && shown.length < LOBBY_MAX_ROOMS) {
     if (!lobbyFoldOpen) {
       // 半分のカードは押せない（半端に見えている部屋に入らない）。押すと畳みが開く。読み上げには出さない（下のボタンと同じ意味）
@@ -9810,13 +9819,12 @@ const renderLobby = () => {
       peek.setAttribute('aria-hidden', 'true')
       addCard(below[1], peek)
       peek.onclick = () => lobbyFoldSet(true)
-      list.append(peek)
+      list.append(peek, foldBtn('fold', false))
+    } else {
+      list.append(foldBtn('fold', true))
+      below.slice(1, Math.max(1, LOBBY_MAX_ROOMS - shown.length + 1)).forEach(room => addCard(room, list))
+      if (below.length > 3) list.append(foldBtn('fold-end', true))
     }
-    const fold = document.createElement('button'); fold.type = 'button'; fold.className = 'lobby-fold'; fold._k = 'fold'
-    fold.textContent = lobbyFoldOpen ? 'たたむ' : 'もっとみる（ほか ' + (below.length - 1) + ' 部屋）'
-    fold.setAttribute('aria-expanded', String(lobbyFoldOpen))
-    fold.onclick = () => lobbyFoldSet(!lobbyFoldOpen)
-    list.append(fold)
   }
   renderPttRooms(list, ptt)
   $('lobbyTabN').textContent = (names.length + ptt.size) || ''   // 右端のつまみの部屋数（自分の部屋も数える）
@@ -9839,6 +9847,7 @@ const renderLobby = () => {
 // 「もっとみる」の開閉。畳むときは一覧の中のそのボタンが見える所へ（長い一覧の下で押したとき、上へ飛ばされたように見せない）
 const lobbyFoldSet = open => {
   lobbyFoldOpen = open; lobbyTouched(); renderLobby()
+  // 畳むときは「もっとみる」が見える所へ（末尾の「たたむ」で畳むと、一覧が縮んで画面の外へ飛ばされたように見える）
   if (!open) requestAnimationFrame(() => document.querySelector('#lobbyList .lobby-fold')?.scrollIntoView({ block: 'nearest' }))
 }
 // 「部屋を作って待ってみませんか？」＝「部屋を作る」を開いて部屋名の欄へ（作るのは本人＝ここでは入らない）
