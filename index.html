@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  ぽっと通話〈実験版〉 v0.16.37
+  ぽっと通話〈実験版〉 v0.16.38
   同じ部屋名を開いた人どうしが、ブラウザだけで声でつながるミニ通話アプリ。
   サーバは持たない（相手発見＝公開Nostrリレー／音声＝WebRTC・Cloudflare TURN経由）。
   ビルドもパッケージも無く、この1ファイルで完結する。GitHub Pages で配信。
@@ -1011,6 +1011,13 @@
     background:var(--join-bg); color:var(--join-fg) }   /* ★ティール＝「参加する」と同じ「これから行動する」色。灰色だとすぐ下の朱の退出を押しがち（2026-09-20・利用者） */
   .chat-row button:hover{ filter:brightness(.95) }
   .chat-row button:disabled{ opacity:.45 }
+  /* 話題タグの候補（v0.16.38） */
+  .tag-picks{ display:flex; flex-wrap:wrap; gap:6px; margin-top:8px }
+  .tag-picks:empty, .tag-picks[hidden]{ display:none }
+  .tag-pick{ width:auto; margin:0; padding:5px 11px; border-radius:999px; font-size:13px; font-weight:600;
+    background:var(--panel); color:var(--body); border:1px solid var(--border-soft) }
+  .tag-pick::before{ content:'🏷 '; }
+  .tag-pick[aria-pressed="true"]{ background:var(--accent-dim); border-color:var(--link); color:var(--link) }
   /* 吹き出し。**中身は必ず textContent で入れる**（他人が決めた文字がここに出る）。
      ★position:fixed で座標を計算して置いてはいけない。**一度置いたら動かない**ので、
      キーボードの開閉やスクロールでレイアウトが動くと、行から離れた場所に取り残される
@@ -1440,6 +1447,8 @@
       <label class="snd-opt"><input type="radio" name="kind" id="kindBc"> 📣 配信（あなたの声だけ）</label>
       <label class="snd-opt"><input type="radio" name="kind" id="kindChat" checked> 🏠 雑談（みんなで話す）</label>
     </div>
+    <!-- 話題タグの候補（v0.16.38）。押すと選ぶ／もう一度で外す。選んだタグは入った瞬間に付く（雑談部屋を新しく作るときだけ） -->
+    <div id="createTags" class="tag-picks" role="group" aria-label="話題タグ（選ぶと、入ったときに付きます）"></div>
   </div>
       <!-- 参加ボタンもこの中。**部屋名と対で使うもの**なので、畳んだときに一緒に消えるのが素直
            （ロビーから入るときはこのボタンを通らない） -->
@@ -1503,6 +1512,8 @@
              inputmode="text" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false">
       <button id="tagSend" type="button">確定</button>
     </div>
+    <!-- 候補（v0.16.38）。押すと入力欄に入るだけ（確定は本人）。#tagForm と一緒に出し入れする -->
+    <div id="tagPicks" class="tag-picks" hidden></div>
     <!-- いま枠主が読んでいるお便り。**タブの外**に置く＝どのタブを見ていても、
          いま何が読まれているかが分かる（ラジオで読み上げられているハガキ） -->
     <div id="mailNow" class="mail-now" hidden></div>
@@ -2095,7 +2106,7 @@ window.__potPending = () => { try { return pendingPeers().map(p => p.name || p.i
 // ───────────────────────────────────────────────────────────────────────────
 // 版。**ここが唯一の定義**（画面表示もここから入れる）。ファイル冒頭のコメントにも同じ番号が
 // 書いてあるので、上げるときは両方直すこと（食い違いは test/smoke.py の T15 が検出する）。
-const APP_VERSION = 'v0.16.37'
+const APP_VERSION = 'v0.16.38'
 
 // ─── 節マニフェスト（目次・出現順） ───────────────────────────────────────
 // このファイルは下のバナーコメントで探せる。バナーは実務の目録としてそのまま保つ。
@@ -2392,6 +2403,7 @@ const CALL_INIT = () => ({
   cardVer: new Map(),   // peerId → 受け手が確かめた結果（v0.16.1・通話セッションの間だけ）
   cardAsk: new Map(),   // peerId → 名刺の鍵への問い返し（{n, answer}）
   cardAskAt: new Map(), // peerId → 最後に問い返しへ署名した時刻（連打で署名を走らされないよう間引く）
+  autoTag: null,        // 「2 人目が来たら外す」タグ（{ tag, at }）。自分が付けて、誰も書き換えていない間だけ外す（v0.16.38）
   capTimer: null,       // 満室判定を少し待つタイマー（相手のプロフィールが届いてから数えるため）
   noticeTimer: null     // 上の通知を自動で畳むタイマー
 })
@@ -6568,7 +6580,7 @@ $('nameInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !imeE
 const renderTag = () => {
   const row = $('tagRow'), txt = $('tagText')
   row.hidden = !call.joinedId
-  if (!call.joinedId) { $('tagForm').hidden = true; return }
+  if (!call.joinedId) { $('tagForm').hidden = $('tagPicks').hidden = true; return }
   const m = call.meta
   txt.replaceChildren()
   const btn = $('tagEdit')
@@ -6587,14 +6599,62 @@ const setTag = text => {
   const m = call.meta
   // 時刻は前のタグより必ず後にする（改名の nameAt と同じ）。端末の時計が遅れていると、付け直しが「古い」と捨てられていた（11-16）
   m.tag = capText(text, ROOM_MAX); m.tagBy = m.tag ? (profile.name || 'ゲスト') : ''; m.tagAt = Math.max(Date.now(), (m.tagAt || 0) + 1)
+  call.autoTag = tagOnce(m.tag) ? { tag: m.tag, at: m.tagAt } : null   // 募集の札は 2 人目が来たら外す（下の tagOnceDrop）
   sendTo(call.metaAction, m)   // 全員へ（tagAt が新しいので採用される）
   renderTag(); sendHeartbeat()              // ロビーにもすぐ出す
 }
 $('tagEdit').onclick = () => {
   const f = $('tagForm'); f.hidden = !f.hidden
+  $('tagPicks').hidden = f.hidden; if (!f.hidden) renderTagPicks()
   if (!f.hidden) { $('tagInput').value = call.meta.tag || ''; $('tagInput').focus(); $('tagInput').select() }
 }
-$('tagSend').onclick = () => { setTag($('tagInput').value.trim()); $('tagForm').hidden = true }
+// ─ 話題タグの候補（v0.16.38・利用者 2026-12-13）─ 文言は利用者が決めた。季節で入れ替えるならここだけ（アバターの AVATARS と同じ）。
+//   once＝「2 人目が来たら外す」（募集の札。来たあとも出ていると「まだ募集中」に見える）。
+//   🌱 の人には「初心者さん歓迎」の代わりに「はじめてです・話し相手募集」（作るのが初めての人＝迎える側ではない）
+const TAG_PICKS = [{ t: '話し相手募集', once: true }, { t: '初心者さん歓迎' }, { t: '作業通話' }, { t: '聞き専歓迎' }]
+const TAG_PICK_SPROUT = { t: 'はじめてです・話し相手募集', once: true }
+const tagPicks = () => stageOf() === '🌱' ? TAG_PICKS.map(p => p.t === '初心者さん歓迎' ? TAG_PICK_SPROUT : p) : TAG_PICKS
+const tagPickDefault = () => stageOf() === '🌱' ? TAG_PICK_SPROUT.t : TAG_PICKS[0].t   // 「部屋を作って待ってみませんか？」から来たときに選んでおく
+const tagOnce = t => t === TAG_PICK_SPROUT.t || TAG_PICKS.some(p => p.once && p.t === t)
+const tagPickBtn = (t, pressed, onclick) => {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'tag-pick'; b.textContent = t
+  if (pressed != null) b.setAttribute('aria-pressed', String(pressed))
+  b.onclick = onclick
+  return b
+}
+// 「部屋を作る」の候補。選んだもの（createTag）は、入れたら付ける（armJoined → tagPickApply）
+let createTag = '', createTagArm = ''
+const renderCreateTags = () => {
+  const box = $('createTags')
+  const off = $('kindBc').checked || $('kindRow').hidden   // 配信部屋・他人の配信部屋のリンクでは出さない（募集の札は雑談部屋のもの）
+  box.replaceChildren(...(off ? [] : tagPicks().map(p => tagPickBtn(p.t, createTag === p.t, () => { createTag = createTag === p.t ? '' : p.t; renderCreateTags() }))))
+}
+;['kindBc', 'kindChat'].forEach(id => $(id).addEventListener('change', renderCreateTags))
+$('createBox').addEventListener('toggle', () => { if ($('createBox').open) renderCreateTags() })
+// 入れたら付ける。付けるのは**誰もいない部屋を新しく開いたときだけ**（ロビーに在室が出ている部屋＝誰かの部屋の話題を上書きしない）。
+// つながってすぐは相手が見つかっていないだけのこともあるので、少し待ってから、まだ誰もいなくタグも無ければ付ける
+const tagPickApply = (roomId, bcast) => {
+  const t = createTagArm; createTagArm = ''
+  if (!t || bcast || [...presences.values()].some(v => v.room === roomId)) return
+  setTimeout(() => {
+    if (call.joinedId !== roomId || call.peers.size || call.meta.tag) return
+    setTag(t); createTag = ''; renderCreateTags()   // 付けたら選択は戻す（次に作るときは何も選んでいない）
+  }, 1500)
+}
+// 2 人目が来たら外す（自分が付けた once の札を、誰も書き換えていないときだけ）
+const tagOnceDrop = () => {
+  const a = call.autoTag
+  if (!a) return
+  call.autoTag = null
+  if (call.meta.tag === a.tag && call.meta.tagAt === a.at) setTag('')
+}
+// 部屋の中のタグ欄の候補：押すと入力欄に入るだけ（確定は本人・押した瞬間に公開しない）
+const renderTagPicks = () => {
+  $('tagPicks').replaceChildren(...tagPicks().map(p => tagPickBtn(p.t, null, () => {
+    const i = $('tagInput'); i.value = p.t; i.focus(); i.setSelectionRange(p.t.length, p.t.length)
+  })))
+}
+$('tagSend').onclick = () => { setTag($('tagInput').value.trim()); $('tagForm').hidden = $('tagPicks').hidden = true }
 $('tagInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !imeEnter(e)) { e.preventDefault(); $('tagSend').onclick() } })
 const render = () => {
   renderTag()
@@ -8407,7 +8467,7 @@ const wireRoom = () => {
     if (call.bcast) return
     sendTo(call.peersAction, { p: [...call.peers].map(id => { const p = call.profiles.get(id) || {}; return [id, p.name || '', p.emoji || ''] }) })
   }
-  call.room.onPeerJoin = id => { call.peers.add(id); sendPeers(); call.peerGone.delete(id); call.peerSince.set(id, Date.now()); if (call.stream) call.room.addStream(call.stream, { target: id }); sendProfile(id); sendMeta(id); if (call.bcast) { forwardRoster(id); mailSync(id); ttsAnnounce(id); if (call.reqOpen) sendReqOpen(id) }; call.warn = ''; call.lostPeer = false; call.lostAt = 0; setCount(); render(); renderMembers(); soundJoin(); scheduleCapacityCheck() }
+  call.room.onPeerJoin = id => { call.peers.add(id); sendPeers(); call.peerGone.delete(id); call.peerSince.set(id, Date.now()); if (call.stream) call.room.addStream(call.stream, { target: id }); sendProfile(id); sendMeta(id); tagOnceDrop(); if (call.bcast) { forwardRoster(id); mailSync(id); ttsAnnounce(id); if (call.reqOpen) sendReqOpen(id) }; call.warn = ''; call.lostPeer = false; call.lostAt = 0; setCount(); render(); renderMembers(); soundJoin(); scheduleCapacityCheck() }
   call.room.onPeerLeave = id => {
     call.peerGone.set(id, Date.now())   // 「つながり中」に出さない（在室がしばらく残るため）
     call.ttsAnnEarly?.delete(id)        // 取っておいた読み上げの案内も捨てる（v0.15.25）
@@ -8536,6 +8596,7 @@ const armJoined = (roomId, name, bcast) => {
     call.bcTimer = setInterval(broadcastRoster, ROSTER_EVERY_MS)
   }
   location.hash = 'room=' + roomId + '&name=' + encodeURIComponent(name)   // 参加が成立してから URL に焼き付ける（失敗時は元のまま）
+  tagPickApply(roomId, bcast)   // 「部屋を作る」で選んだ話題タグ（v0.16.38）
   // 入室音のガード：参加直後は「既にいる人ぶん」の onPeerJoin が連発するので、1.5秒は鳴らさない。
   // 前回のタイマーが生きていると、入り直した直後にそれが発火して早く解禁されてしまう（＝入室音が
   // 1回多く鳴る）。掛け直す前に必ず捨てる。leave 側でも捨てている（join/leave の対称）。
@@ -8740,7 +8801,8 @@ const syncCreateBox = () => {
 }
 $('createBox').addEventListener('toggle', syncIdleChrome)
 syncCreateBox()
-$('join').onclick = joinCall
+// 「部屋を作る」のボタンから入るときだけ、選んだ話題タグを持って行く（つなぎ直し・ロビーからはここを通らない）
+$('join').onclick = () => { createTagArm = createTag; joinCall() }
 
 // ミュートボタン。アイコン＝今の状態（マイクに斜線が出る／消える）、文字＝押すと起きること。
 // DOMは作り直さず class と textContent だけ変える（innerHTML差し替えの再描画ちらつきを防ぐ）。
@@ -8779,7 +8841,7 @@ const resetJoinedUI = () => {
   syncTtsRow()    // 退出したので読み上げの行を畳む（joinedId は reset 済み）
   $('retry').hidden = true
   $('pip').hidden = true
-  $('tagRow').hidden = true; $('tagForm').hidden = true   // 話題タグの行（join/leave の対称）
+  $('tagRow').hidden = true; $('tagForm').hidden = $('tagPicks').hidden = true   // 話題タグの行（join/leave の対称）
   $('nameForm').hidden = true                             // 部屋名を変える欄も
   $('tabChat').classList.remove('unread')                // ひとことの未読の点も持ち越さない
   clearTimeout(leaveConfirmTimer); $('leaveConfirm').hidden = true   // 退出の確認も畳む
@@ -9801,8 +9863,17 @@ const renderLobby = () => {
     }
   }
   // 線の上は全部。線の下は、畳んでいる間は 1 部屋目を全部・2 部屋目を半分だけ見せて「もっとみる」（利用者の「1.5 部屋」）
-  const shown = [...above, ...(lobbyFoldOpen ? below : below.slice(0, 1))].slice(0, LOBBY_MAX_ROOMS)
+  // 開いたら、線（「たたむ」）は押した場所に残し、その下に残りを並べる＝押した指の下でボタンが逃げない。
+  // 長い一覧の末尾まで見た人のために、末尾にも「たたむ」を置く（利用者 12-13「畳む方法がない」：末尾だけでは見つからない）
+  const shown = [...above, ...below.slice(0, 1)].slice(0, LOBBY_MAX_ROOMS)
   shown.forEach(room => addCard(room, list))
+  const foldBtn = (key, open) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'lobby-fold'; b._k = key
+    b.textContent = open ? 'たたむ' : 'もっとみる（ほか ' + (below.length - 1) + ' 部屋）'
+    b.setAttribute('aria-expanded', String(open))
+    b.onclick = () => lobbyFoldSet(!open)
+    return b
+  }
   if (below.length >= 2 && shown.length < LOBBY_MAX_ROOMS) {
     if (!lobbyFoldOpen) {
       // 半分のカードは押せない（半端に見えている部屋に入らない）。押すと畳みが開く。読み上げには出さない（下のボタンと同じ意味）
@@ -9810,13 +9881,12 @@ const renderLobby = () => {
       peek.setAttribute('aria-hidden', 'true')
       addCard(below[1], peek)
       peek.onclick = () => lobbyFoldSet(true)
-      list.append(peek)
+      list.append(peek, foldBtn('fold', false))
+    } else {
+      list.append(foldBtn('fold', true))
+      below.slice(1, Math.max(1, LOBBY_MAX_ROOMS - shown.length + 1)).forEach(room => addCard(room, list))
+      if (below.length > 3) list.append(foldBtn('fold-end', true))
     }
-    const fold = document.createElement('button'); fold.type = 'button'; fold.className = 'lobby-fold'; fold._k = 'fold'
-    fold.textContent = lobbyFoldOpen ? 'たたむ' : 'もっとみる（ほか ' + (below.length - 1) + ' 部屋）'
-    fold.setAttribute('aria-expanded', String(lobbyFoldOpen))
-    fold.onclick = () => lobbyFoldSet(!lobbyFoldOpen)
-    list.append(fold)
   }
   renderPttRooms(list, ptt)
   $('lobbyTabN').textContent = (names.length + ptt.size) || ''   // 右端のつまみの部屋数（自分の部屋も数える）
@@ -9839,12 +9909,15 @@ const renderLobby = () => {
 // 「もっとみる」の開閉。畳むときは一覧の中のそのボタンが見える所へ（長い一覧の下で押したとき、上へ飛ばされたように見せない）
 const lobbyFoldSet = open => {
   lobbyFoldOpen = open; lobbyTouched(); renderLobby()
+  // 畳むときは「もっとみる」が見える所へ（末尾の「たたむ」で畳むと、一覧が縮んで画面の外へ飛ばされたように見える）
   if (!open) requestAnimationFrame(() => document.querySelector('#lobbyList .lobby-fold')?.scrollIntoView({ block: 'nearest' }))
 }
 // 「部屋を作って待ってみませんか？」＝「部屋を作る」を開いて部屋名の欄へ（作るのは本人＝ここでは入らない）
 $('lobbyEmptyGo').onclick = () => {
   const box = $('createBox')
+  createTag = tagPickDefault()   // 誘いから来たら募集の札を選んでおく（外せる）
   if (!box.open) box.open = true
+  renderCreateTags()
   box.scrollIntoView({ behavior: 'smooth', block: 'center' })
   roomInput.focus({ preventScroll: true })
 }
