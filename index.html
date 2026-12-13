@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  ぽっと通話〈実験版〉 v0.16.38
+  ぽっと通話〈実験版〉 v0.16.39
   同じ部屋名を開いた人どうしが、ブラウザだけで声でつながるミニ通話アプリ。
   サーバは持たない（相手発見＝公開Nostrリレー／音声＝WebRTC・Cloudflare TURN経由）。
   ビルドもパッケージも無く、この1ファイルで完結する。GitHub Pages で配信。
@@ -2106,7 +2106,7 @@ window.__potPending = () => { try { return pendingPeers().map(p => p.name || p.i
 // ───────────────────────────────────────────────────────────────────────────
 // 版。**ここが唯一の定義**（画面表示もここから入れる）。ファイル冒頭のコメントにも同じ番号が
 // 書いてあるので、上げるときは両方直すこと（食い違いは test/smoke.py の T15 が検出する）。
-const APP_VERSION = 'v0.16.38'
+const APP_VERSION = 'v0.16.39'
 
 // ─── 節マニフェスト（目次・出現順） ───────────────────────────────────────
 // このファイルは下のバナーコメントで探せる。バナーは実務の目録としてそのまま保つ。
@@ -4828,6 +4828,9 @@ let vadRAF = null
 // 独立に更新するので、臨時のハートビート（新しい閲覧者が来た時など）でも値が乱れない。
 const TALK_WINDOW_MS = 4000
 let talkLevel = 0, talkSpokeMs = 0, talkTotalMs = 0, talkLastTs = 0
+// 最後に話した時刻（v0.16.39）。ロビーへ「最後に話してから何秒か」（qs）を出す。見る側はページを開いた瞬間には
+// それまでの静けさを知らない（話している強さしか届かない）ので、開いて 2 分は「黙っている部屋」を畳めなかった
+let talkLastAt = 0
 const accumulateTalk = active => {
   const now = performance.now()
   const dt = talkLastTs ? Math.min(now - talkLastTs, 100) : 0   // タブ復帰時の巨大な差分は捨てる
@@ -4837,10 +4840,13 @@ const accumulateTalk = active => {
   if (talkTotalMs >= TALK_WINDOW_MS) {
     const r = talkSpokeMs / talkTotalMs
     talkLevel = r > 0.25 ? 3 : r > 0.08 ? 2 : r > 0.01 ? 1 : 0
+    if (talkLevel) talkLastAt = now
     talkSpokeMs = 0; talkTotalMs = 0
   }
 }
-const resetTalk = () => { talkLevel = 0; talkSpokeMs = 0; talkTotalMs = 0; talkLastTs = 0 }
+const resetTalk = () => { talkLevel = 0; talkSpokeMs = 0; talkTotalMs = 0; talkLastTs = 0; talkLastAt = 0 }
+// 最後に話してから何秒か。入ってから一度も話していなければ、入ってからの秒数（＝その間ずっと静か）
+const quietSeconds = () => talkLevel ? 0 : talkLastAt ? Math.floor((performance.now() - talkLastAt) / 1000) : mySeconds()
 const ensureAudioCtx = () => {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)()
   // ★`suspended` だけを見てはいけない。**iOS は他アプリへ切り替えると `interrupted` にする**
@@ -9121,7 +9127,7 @@ const lobbyRenderFlush = { t: null }   // 間引いた分をまとめて描き�
 const renderLobbyThrottled = peerId => throttleBy(lobbyRenderSeen, peerId, LOBBY_RENDER_MS, lobbyRenderFlush, renderLobby)
 const presences = new Map()  // 発信者peerId → {room, name, emoji, muted, stage, ts}
 // テスト用（T108）：在室の合図を 1 つ受け取ったことにする（何時間も開いている部屋を作れないので）
-window.__potLobbyFake = (peerId, v) => { presences.set(peerId, { name: '', emoji: '🙂', muted: false, stage: '', talk: 0, elapsed: 0, ...v, ts: Date.now() }); renderLobby() }
+window.__potLobbyFake = (peerId, v) => { presences.set(peerId, { name: '', emoji: '🙂', muted: false, stage: '', talk: 0, elapsed: 0, qs: null, ...v, ts: Date.now() }); renderLobby() }
 // ぽちっと通話（/ptt/・リョータさんの pochittalk と同じ網）の在室。送り主の公開鍵 → {ch, name, talking, tag, by, ts}。
 // 向こうは在室を Nostr の公開リレーへ直接流している（kind 29334・#x タグ・6 秒ごと・20 秒で失効）ので、ロビーはそれを読むだけ。
 // こちらからは何も送らない。部屋はタップで /ptt/?r=<部屋> に移る（同じ部屋に入る＝向こうの人とも話せる）
@@ -9143,7 +9149,7 @@ const lobbyNamed = () => !call.bcast || !!call.ownerKey || call.speakers.has(myP
 const heartbeatPayload = () => {
   if (!call.joinedId) return { room: null }
   const p = { room: call.joinedId, rn: call.meta.name, tag: call.meta.tag, tagBy: call.meta.tagBy,
-    bo: !!(call.bcast && call.ownerKey), muted: micOff(), elapsed: mySeconds(), talk: talkLevel, tt: ttsOwnerOn() }
+    bo: !!(call.bcast && call.ownerKey), muted: micOff(), elapsed: mySeconds(), talk: talkLevel, qs: quietSeconds(), tt: ttsOwnerOn() }
   if (lobbyNamed()) { p.name = profile.name; p.emoji = profile.emoji; p.stage = stageOf() }
   return p
 }
@@ -9397,9 +9403,14 @@ const roomFeat = (room, people, now, viewerSprout) => {
   if (talkers) s.heard = now
   if (!s.hist.length || now - s.hist[s.hist.length - 1][0] >= 5000) s.hist.push([now, n])
   while (s.hist.length > 1 && now - s.hist[0][0] > RANK_GROW_MS) s.hist.shift()
+  // 黙っている長さ。全員が qs（最後に話してから何秒か）を送ってくれば、その一番短いものを受け取ってからの時間で補って使う
+  // （見る側がページを開いた直後でも、それまでの静けさが分かる）。ここで話し声を見たならそちらが新しい。
+  // 一人でも送ってこない（古い版）なら今までどおり、見始めてから数える
+  const said = people.every(p => p.qs != null) ? Math.min(...people.map(p => p.qs * 1000 + (p.ts ? now - p.ts : 0))) : null
+  const silentMs = said == null ? now - (s.heard || s.seen) : Math.min(said, s.heard ? now - s.heard : Infinity)
   return {
     n, talkers: s.talkers, mean: s.mean,
-    silentMs: now - (s.heard || s.seen),
+    silentMs,
     grow: n - Math.min(...s.hist.map(h => h[1])),
     tagged: people.some(p => p.tag),
     sprout: viewerSprout && people.some(p => p.stage === '🌱'),
@@ -9675,9 +9686,9 @@ const renderLobby = () => {
     if (!a) byRoom.set(room, a = [])
     a.push(p)
   }
-  presences.forEach(v => push(v.room, { name: v.name, emoji: v.emoji, muted: v.muted, stage: v.stage, elapsed: v.elapsed, ts: v.ts, talk: v.talk, rn: v.rn, tag: v.tag, tagBy: v.tagBy, bo: v.bo, tt: v.tt }))
+  presences.forEach(v => push(v.room, { name: v.name, emoji: v.emoji, muted: v.muted, stage: v.stage, elapsed: v.elapsed, ts: v.ts, talk: v.talk, qs: v.qs, rn: v.rn, tag: v.tag, tagBy: v.tagBy, bo: v.bo, tt: v.tt }))
   // 自分ぶんも送る側と同じ規則（lobbyNamed）で足す＝自分の画面だけ自分が見える、という食い違いを作らない
-  if (call.joinedId) push(call.joinedId, { name: lobbyNamed() ? profile.name : '', emoji: lobbyNamed() ? profile.emoji : '', muted: call.muted, stage: lobbyNamed() ? stageOf() : '', elapsed: mySeconds(), ts: Date.now(), talk: talkLevel, rn: call.meta.name, tag: call.meta.tag, tagBy: call.meta.tagBy, bo: !!(call.bcast && call.ownerKey), tt: ttsOwnerOn() })
+  if (call.joinedId) push(call.joinedId, { name: lobbyNamed() ? profile.name : '', emoji: lobbyNamed() ? profile.emoji : '', muted: call.muted, stage: lobbyNamed() ? stageOf() : '', elapsed: mySeconds(), ts: Date.now(), talk: talkLevel, qs: quietSeconds(), rn: call.meta.name, tag: call.meta.tag, tagBy: call.meta.tagBy, bo: !!(call.bcast && call.ownerKey), tt: ttsOwnerOn() })
   // ★配信部屋は**配信者がいるときだけ**一覧に出す（v0.14.0）。聞き役だけの部屋に新しい人が流れ込まない
   //   （配信者が去った部屋は下の「配信の終わり」で片づく）。告知そのものは全員が送る＝人数は出る
   byRoom.forEach((people, room) => { if (isBcRoom(room) && !people.some(p => p.bo)) byRoom.delete(room) })
@@ -10035,7 +10046,9 @@ const openLobby = async (again, status, soft = false) => {
         // 相手が「その部屋に入ってからの秒数」。受信時刻(ts)を足して現在値に補正して使う。
         // 上限は自己申告の暴走ガード（改造クライアント対策）。常設部屋が何日も続くので 30日 に設定。
         elapsed: Math.max(0, Math.min(Number(d.elapsed) || 0, 2592000)),
-        talk: Math.max(0, Math.min(Math.round(Number(d.talk) || 0), 3))   // 活発さ 0〜3
+        talk: Math.max(0, Math.min(Math.round(Number(d.talk) || 0), 3)),   // 活発さ 0〜3
+        // 最後に話してから何秒か（v0.16.39）。送ってこない古い版は null＝見る側が見始めてから数える（今までどおり）
+        qs: d.qs == null || !Number.isFinite(Number(d.qs)) ? null : Math.max(0, Math.min(Number(d.qs), 2592000))
       })
       // 退出（room: null）はすぐ反映する。それ以外は発信者ごとに描き直しを間引く（中身は上で必ず取り込んでいる）
       if (!d || d.room == null) renderLobby(); else renderLobbyThrottled(peerId)
