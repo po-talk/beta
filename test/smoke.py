@@ -4543,7 +4543,8 @@ def T108(r, room):
     title2 = t.wait_for("document.title.includes('1部屋で通話中') || document.title.startsWith('🔔')", timeout=SHORT)
     # 開く・たたむ
     t.eval("document.querySelector('#lobbyList .lobby-fold').click()")
-    shape3 = t.wait_for(kids + " === 'R|R|R|R|F:たたむ'", timeout=SHORT)
+    # 開くと「たたむ」は押した場所（線の下の 1 部屋目のすぐ下）に残る
+    shape3 = t.wait_for(kids + " === 'R|R|F:たたむ|R|R'", timeout=SHORT)
     t.eval("document.querySelector('#lobbyList .lobby-fold').click()")
     shape4 = t.wait_for(kids + " === 'R|R|P|F:もっとみる（ほか 2 部屋）'", timeout=SHORT)
     # BOT の部屋に 2 人目が来たら線の上へ（すぐ）
@@ -4554,6 +4555,52 @@ def T108(r, room):
     r.check('T108', '一覧に線を引く：ひとりで静かな部屋は「もっとみる」の下・誰もいなければ部屋を作る誘い', ok, 'pass',
             '判定=%s %s / BOT だけ=%s 誘い=%s 題名=%r / 誘いで部屋を作るが開く=%s / 人の部屋が先頭=%s %s 誘い消える=%s 題名=%s / 開く=%s たたむ=%s / 2人で上へ=%s / 今=%s / エラー=%s'
             % (fn_ok, fn, bool(shape1), empty1, title1, opened, bool(shape2), first_h, empty2, bool(title2), bool(shape3), bool(shape4), bool(shape5), t.eval(kids), errs or 'なし'))
+
+
+def T109(r, room):
+    """話題タグの候補（v0.16.38）：「部屋を作る」に 4 つ（🌱 は「はじめてです・話し相手募集」に入れ替わる）・押すと選ぶ／もう一度で外す。
+    「部屋を作って待ってみませんか？」から開くと募集の札が選ばれている。新しく作った部屋に入ると付き、2 人目が来たら外れる。
+    部屋の中のタグ欄の候補は押すと入力欄に入るだけ（確定するまで付かない）。募集でない札は 2 人目が来ても残る"""
+    a = r.open_tab(); b = r.open_tab()
+    for t in (a, b):
+        t.eval("localStorage.setItem('pot-call-hide-help','1'); document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    chips = "[...document.querySelectorAll('#createTags .tag-pick')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join('|')"
+    a.eval("document.getElementById('createBox').open = true")
+    a.wait_for("document.querySelectorAll('#createTags .tag-pick').length === 4", timeout=SHORT)
+    first = a.eval(chips)
+    a.eval("document.querySelectorAll('#createTags .tag-pick')[2].click()")
+    sel = a.eval(chips)
+    a.eval("document.querySelectorAll('#createTags .tag-pick')[2].click()")
+    unsel = a.eval(chips)
+    a.eval("document.getElementById('lobbyEmptyGo').click()")
+    invited = a.eval(chips)
+    want = next((x for x in invited.split('|') if x.endswith('*')), '')   # 🌱 なら「はじめてです・話し相手募集」
+    pick_ok = (first.count('*') == 0 and sel.split('|')[2].endswith('*') and unsel.count('*') == 0
+               and want.endswith('*') and invited.count('*') == 1 and '話し相手募集' in want)
+    tag = want.rstrip('*')
+    r.join(a, room + 'TG')
+    tagged = a.wait_for("document.getElementById('tagText').textContent.startsWith(%s)" % js_str(tag), timeout=DISCOVER + 10)
+    cleared_sel = a.eval("!document.querySelector('#createTags [aria-pressed=\"true\"]')")
+    r.join(b, room + 'TG')
+    dropped = a.wait_for("document.getElementById('tagText').textContent === '話題をつける'", timeout=DISCOVER + 20)
+    dropped_b = b.wait_for("document.getElementById('tagText').textContent === '話題をつける'", timeout=SHORT)
+    # 部屋の中：候補は入力欄に入るだけ
+    b.eval("document.getElementById('tagEdit').click()")
+    picks = b.eval("document.getElementById('tagPicks').hidden ? -1 : document.querySelectorAll('#tagPicks .tag-pick').length")
+    b.eval("[...document.querySelectorAll('#tagPicks .tag-pick')].find(x => x.textContent === '作業通話').click()")
+    filled = b.eval("document.getElementById('tagInput').value") == '作業通話'
+    not_yet = b.eval("document.getElementById('tagText').textContent") == '話題をつける'
+    b.eval("document.getElementById('tagSend').click()")
+    set_ok = a.wait_for("document.getElementById('tagText').textContent.startsWith('作業通話')", timeout=SHORT)
+    hid = b.eval("document.getElementById('tagPicks').hidden") is True
+    errs = a.eval('__T.errors') + b.eval('__T.errors')
+    ok = pick_ok and tagged and cleared_sel and dropped and dropped_b and picks == 4 and filled and not_yet and set_ok and hid and not errs
+    r.check('T109', '話題タグの候補：作るときに選べて入ると付き、募集の札は 2 人目で外れる・部屋の中は入力欄に入るだけ', ok, 'pass',
+            '候補=%s → 選ぶ=%s → 外す=%s → 誘い=%s / 付いた=%s 選択は戻る=%s / 2人目で外れた=%s %s / 部屋の中の候補=%s 入力欄に入る=%s まだ付かない=%s 確定で付く=%s 閉じる=%s / エラー=%s'
+            % (first, sel, unsel, invited, bool(tagged), cleared_sel, bool(dropped), bool(dropped_b), picks, filled, not_yet, bool(set_ok), hid, errs or 'なし'))
+    for t in (a, b):
+        try: click_leave(t)
+        except Exception: pass
 
 
 def main():
@@ -4802,6 +4849,8 @@ def main():
             T107(r, room)
         if run('T108'):
             T108(r, room)
+        if run('T109'):
+            T109(r, room)
         if run('T89'):
             T89(r, room)
         if run('T90'):
