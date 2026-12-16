@@ -4554,11 +4554,18 @@ def T108(r, room):
     # BOT の部屋に 2 人目が来たら線の上へ（すぐ）
     t.eval("__potLobbyFake('fb0b', { room: 'T108bot0%s'.slice(0, 16).padEnd(16, 'x'), rn: 'BOT0', name: 'きたひと', elapsed: 30 })" % room[:6])
     shape5 = t.wait_for(kids + " === 'R|R|R|P|F:もっとみる（ほか 1 部屋）'", timeout=SHORT)
+    # ぽちっと通話の部屋は線の上（畳んだ部分の下に出ない・利用者 12-16）
+    t.eval("(o => { if (!o.checked) { o.checked = true; o.dispatchEvent(new Event('change')) } })(document.getElementById('lobbyPttOpt'))")
+    t.eval("__potPttFake('pk108', { ch: 't108ptt0', name: 'ぽち' })")
+    kidsP = kids.replace("e.matches('button.room') ?", "e.matches('.ptt-room') ? 'B' : e.matches('button.room') ?")
+    # 本物のリレーからも部屋が来ることがある＝B は 1 つ以上。線の上の 2 部屋 → B → 線の下の 1 部屋目 → 半分 → もっとみる
+    shape6 = t.wait_for("/^R\\|R\\|(B\\|)+R\\|P\\|F:もっとみる（ほか 1 部屋）$/.test(" + kidsP + ")", timeout=SHORT)
+    t.eval("(o => { o.checked = false; o.dispatchEvent(new Event('change')) })(document.getElementById('lobbyPttOpt'))")   # 後のテストに残さない
     errs = t.eval('__T.errors')
-    ok = fn_ok and shape1 and empty1 and '部屋で通話中' not in title1 and '🔔' not in title1 and opened and shape2 and first_h and empty2 and title2 and shape3 and shape4 and shape5 and not errs
+    ok = fn_ok and shape1 and empty1 and '部屋で通話中' not in title1 and '🔔' not in title1 and opened and shape2 and first_h and empty2 and title2 and shape3 and shape4 and shape5 and shape6 and not errs
     r.check('T108', '一覧に線を引く：ひとりで静かな部屋は「もっとみる」の下・誰もいなければ部屋を作る誘い', ok, 'pass',
-            '判定=%s %s / BOT だけ=%s 誘い=%s 題名=%r / 誘いで部屋を作るが開く=%s / 人の部屋が先頭=%s %s 誘い消える=%s 題名=%s / 開く=%s たたむ=%s / 2人で上へ=%s / 今=%s / エラー=%s'
-            % (fn_ok, fn, bool(shape1), empty1, title1, opened, bool(shape2), first_h, empty2, bool(title2), bool(shape3), bool(shape4), bool(shape5), t.eval(kids), errs or 'なし'))
+            '判定=%s %s / BOT だけ=%s 誘い=%s 題名=%r / 誘いで部屋を作るが開く=%s / 人の部屋が先頭=%s %s 誘い消える=%s 題名=%s / 開く=%s たたむ=%s / 2人で上へ=%s ぽちっと=%s / 今=%s / エラー=%s'
+            % (fn_ok, fn, bool(shape1), empty1, title1, opened, bool(shape2), first_h, empty2, bool(title2), bool(shape3), bool(shape4), bool(shape5), bool(shape6), t.eval(kidsP), errs or 'なし'))
 
 
 def T109(r, room):
@@ -4620,7 +4627,8 @@ def T110(r, room):
     t.eval("__potLobbyFake('q3', { room: %s, rn: 'ふるい', name: 'ふるい', elapsed: 3600 })" % rid('c'))
     t.eval("__potLobbyFake('q4', { room: %s, rn: 'もっとしずか', name: 'もっとしずか', elapsed: 3600, qs: 900 })" % rid('d'))
     # 線の上＝さっき・ふるい、線の下＝しずか・もっとしずか（2 部屋目は半分）→「もっとみる（ほか 1 部屋）」
-    kids = "[...document.getElementById('lobbyList').children].map(e => e.matches('button.room') ? e.querySelector('.room-name').textContent.replace(/^\\S+ /, '') : e.matches('.room-peek') ? 'P' : e.matches('.lobby-fold') ? 'F' : '?').join('|')"
+    # ぽちっと通話の部屋（本物のリレーから来ることがある）は数えない
+    kids = "[...document.getElementById('lobbyList').children].filter(e => !e.matches('.ptt-room')).map(e => e.matches('button.room') ? e.querySelector('.room-name').textContent.replace(/^\\S+ /, '') : e.matches('.room-peek') ? 'P' : e.matches('.lobby-fold') ? 'F' : '?').join('|')"
     got = t.wait_for(kids + ".split('|').length === 5", timeout=SHORT) and t.eval(kids)
     parts = got.split('|') if got else []
     ok_shape = len(parts) == 5 and set(parts[:2]) == {'さっき', 'ふるい'} and parts[2] in ('しずか', 'もっとしずか') and parts[3:] == ['P', 'F']
