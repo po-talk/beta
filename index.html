@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  ぽっと通話〈実験版〉 v0.16.39
+  ぽっと通話〈実験版〉 v0.16.40
   同じ部屋名を開いた人どうしが、ブラウザだけで声でつながるミニ通話アプリ。
   サーバは持たない（相手発見＝公開Nostrリレー／音声＝WebRTC・Cloudflare TURN経由）。
   ビルドもパッケージも無く、この1ファイルで完結する。GitHub Pages で配信。
@@ -2106,7 +2106,7 @@ window.__potPending = () => { try { return pendingPeers().map(p => p.name || p.i
 // ───────────────────────────────────────────────────────────────────────────
 // 版。**ここが唯一の定義**（画面表示もここから入れる）。ファイル冒頭のコメントにも同じ番号が
 // 書いてあるので、上げるときは両方直すこと（食い違いは test/smoke.py の T15 が検出する）。
-const APP_VERSION = 'v0.16.39'
+const APP_VERSION = 'v0.16.40'
 
 // ─── 節マニフェスト（目次・出現順） ───────────────────────────────────────
 // このファイルは下のバナーコメントで探せる。バナーは実務の目録としてそのまま保つ。
@@ -9132,6 +9132,7 @@ window.__potLobbyFake = (peerId, v) => { presences.set(peerId, { name: '', emoji
 // 向こうは在室を Nostr の公開リレーへ直接流している（kind 29334・#x タグ・6 秒ごと・20 秒で失効）ので、ロビーはそれを読むだけ。
 // こちらからは何も送らない。部屋はタップで /ptt/?r=<部屋> に移る（同じ部屋に入る＝向こうの人とも話せる）
 const pttRooms = new Map()
+window.__potPttFake = (pub, v) => { pttRooms.set(pub, { ch: 'abcd1234', talking: false, name: '', tag: '', by: '', ...v, ts: Date.now() }); renderLobby() }   // テスト用（T108）
 // 一覧に並べるかどうか（v0.16.36・利用者「既定はオフ・チェックを入れると並ぶ」）。オフの間は購読も張らない＝リレーに問い合わせない
 const LOBBY_PTT_KEY = 'pot-call-lobby-ptt'
 let lobbyPtt = lsGet(LOBBY_PTT_KEY) === '1'   // 未保存＝オフ
@@ -9877,7 +9878,12 @@ const renderLobby = () => {
   // 開いたら、線（「たたむ」）は押した場所に残し、その下に残りを並べる＝押した指の下でボタンが逃げない。
   // 長い一覧の末尾まで見た人のために、末尾にも「たたむ」を置く（利用者 12-13「畳む方法がない」：末尾だけでは見つからない）
   const shown = [...above, ...below.slice(0, 1)].slice(0, LOBBY_MAX_ROOMS)
-  shown.forEach(room => addCard(room, list))
+  // ぽちっと通話の部屋は線の上（線の上の部屋のすぐ後ろ）。畳んだ部分の下に出ると、隠した部屋より下に人のいる部屋が来る（利用者 12-16）
+  shown.forEach((room, i) => {
+    if (i === above.length) renderPttRooms(list, ptt)
+    addCard(room, list)
+  })
+  if (shown.length <= above.length) renderPttRooms(list, ptt)
   const foldBtn = (key, open) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'lobby-fold'; b._k = key
     b.textContent = open ? 'たたむ' : 'もっとみる（ほか ' + (below.length - 1) + ' 部屋）'
@@ -9899,7 +9905,6 @@ const renderLobby = () => {
       if (below.length > 3) list.append(foldBtn('fold-end', true))
     }
   }
-  renderPttRooms(list, ptt)
   $('lobbyTabN').textContent = (names.length + ptt.size) || ''   // 右端のつまみの部屋数（自分の部屋も数える）
   // 省略したぶんは黙って消さずに件数だけ知らせる（「全部出ている」と誤解させないため）
   if (above.length + (lobbyFoldOpen ? below.length : 0) > LOBBY_MAX_ROOMS) {
