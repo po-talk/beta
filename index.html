@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  ぽっと通話〈実験版〉 v0.16.40
+  ぽっと通話〈実験版〉 v0.16.41
   同じ部屋名を開いた人どうしが、ブラウザだけで声でつながるミニ通話アプリ。
   サーバは持たない（相手発見＝公開Nostrリレー／音声＝WebRTC・Cloudflare TURN経由）。
   ビルドもパッケージも無く、この1ファイルで完結する。GitHub Pages で配信。
@@ -2106,7 +2106,7 @@ window.__potPending = () => { try { return pendingPeers().map(p => p.name || p.i
 // ───────────────────────────────────────────────────────────────────────────
 // 版。**ここが唯一の定義**（画面表示もここから入れる）。ファイル冒頭のコメントにも同じ番号が
 // 書いてあるので、上げるときは両方直すこと（食い違いは test/smoke.py の T15 が検出する）。
-const APP_VERSION = 'v0.16.40'
+const APP_VERSION = 'v0.16.41'
 
 // ─── 節マニフェスト（目次・出現順） ───────────────────────────────────────
 // このファイルは下のバナーコメントで探せる。バナーは実務の目録としてそのまま保つ。
@@ -9132,7 +9132,7 @@ window.__potLobbyFake = (peerId, v) => { presences.set(peerId, { name: '', emoji
 // 向こうは在室を Nostr の公開リレーへ直接流している（kind 29334・#x タグ・6 秒ごと・20 秒で失効）ので、ロビーはそれを読むだけ。
 // こちらからは何も送らない。部屋はタップで /ptt/?r=<部屋> に移る（同じ部屋に入る＝向こうの人とも話せる）
 const pttRooms = new Map()
-window.__potPttFake = (pub, v) => { pttRooms.set(pub, { ch: 'abcd1234', talking: false, name: '', tag: '', by: '', ...v, ts: Date.now() }); renderLobby() }   // テスト用（T108）
+window.__potPttFake = (pub, v) => { pttRooms.set(pub, { ch: 'abcd1234', talking: false, name: '', tag: '', by: '', ag: null, ...v, ts: Date.now() }); if (v.talking) pttHeard.set(v.ch, Date.now()); renderLobby() }   // テスト用（T108）
 // 一覧に並べるかどうか（v0.16.36・利用者「既定はオフ・チェックを入れると並ぶ」）。オフの間は購読も張らない＝リレーに問い合わせない
 const LOBBY_PTT_KEY = 'pot-call-lobby-ptt'
 let lobbyPtt = lsGet(LOBBY_PTT_KEY) === '1'   // 未保存＝オフ
@@ -9525,16 +9525,27 @@ const settleLobbyHistory = async () => {
   })
 }
 // ─ ぽちっと通話の部屋（上の pttRooms）─ 部屋 → {people:[{name, talking}], tag}。失効したものは数えない
+// 線を引くための記録：pttHeard＝部屋 → 最後に誰かが押していたのを見た時刻、pttSeen＝部屋 → 初めて見た時刻
+const pttHeard = new Map(), pttSeen = new Map()
 const pttLive = () => {
-  const out = new Map(), cut = Date.now() - PTT_EXPIRE_MS
+  const now = Date.now(), out = new Map(), cut = now - PTT_EXPIRE_MS
   if (!lobbyPtt) return out   // 並べない設定なら 0 部屋（つまみの数・「ありません」の判定も同じ）
   pttRooms.forEach((v, k) => {
     if (v.ts < cut) { pttRooms.delete(k); return }
     let r = out.get(v.ch)
-    if (!r) out.set(v.ch, r = { people: [], tag: '' })
+    if (!r) out.set(v.ch, r = { people: [], tag: '', ageSec: 0 })
     r.people.push({ name: v.name, talking: v.talking })
     if (v.tag && !r.tag) { r.tag = v.tag; r.by = v.by }
+    // 部屋の古さ＝いちばん長くいる人の秒数（送られてから経った分も足す）。ag を送らない古いページは 0＝古さでは畳まない
+    if (v.ag != null) r.ageSec = Math.max(r.ageSec, v.ag + (now - v.ts) / 1000)
   })
+  out.forEach((r, ch) => {
+    if (!pttSeen.has(ch)) pttSeen.set(ch, now)
+    // ぽっと通話の部屋と同じ形（roomFeat）にそろえて lobbyFoldOf にかける。声は「押していたのを見た」だけで分かる
+    r.feat = { n: r.people.length, ageSec: r.ageSec, tagged: !!r.tag,
+      silentMs: r.people.some(p => p.talking) ? 0 : now - (pttHeard.get(ch) || pttSeen.get(ch)) }
+  })
+  pttSeen.forEach((_, ch) => { if (!out.has(ch)) { pttSeen.delete(ch); pttHeard.delete(ch) } })
   return out
 }
 // 2択をカードに重ねて置く（.room-wrap に部屋のボタンと2択を入れる）。一覧は在室のたび描き直されるので、
@@ -9568,10 +9579,10 @@ const pttGo = ch => {
   setTimeout(() => { location.href = 'ptt/?r=' + ch }, was ? 300 : 0)
 }
 // 一覧の末尾に、ぽちっと通話の部屋を 🔘 で出す（向こうと同じ印）。タップで確認の 2 択 → /ptt/ へ移る
-const renderPttRooms = (list, ptt) => {
-  // 並びは見つけた順のまま（新しい部屋は末尾）。ID 順だと、来た部屋が途中に入って押そうとした部屋がずれる
-  pttOrder = [...pttOrder.filter(ch => ptt.has(ch)), ...[...ptt.keys()].filter(ch => !pttOrder.includes(ch))]
-  pttOrder.slice(0, LOBBY_MAX_ROOMS).forEach(ch => {
+// 並びは見つけた順のまま（新しい部屋は末尾）。ID 順だと、来た部屋が途中に入って押そうとした部屋がずれる
+const pttSort = ptt => (pttOrder = [...pttOrder.filter(ch => ptt.has(ch)), ...[...ptt.keys()].filter(ch => !pttOrder.includes(ch))])
+const renderPttRooms = (list, ptt, chs) => {
+  chs.forEach(ch => {
     const r = ptt.get(ch), talking = r.people.some(p => p.talking)
     const btn = document.createElement('button')
     btn.className = 'room ptt-room' + (talking ? ' act2' : '')
@@ -9629,7 +9640,10 @@ const startPttWatch = async () => {
         if (!d || typeof d.ch !== 'string') return
         if (d.ch === '' || !/^[0-9a-z]{8}$/.test(d.ch)) { if (pttRooms.delete(ev.pubkey)) renderLobby(); return }
         const isNew = !pttRooms.has(ev.pubkey)
-        pttRooms.set(ev.pubkey, { ch: d.ch, talking: !!d.talking, name: capText(String(d.name || ''), 12), tag: capText(String(d.tag || ''), ROOM_MAX), by: capText(String(d.by || ''), 12), ts: Date.now() })
+        // ag＝向こうの部屋に入ってからの秒数（ぽちっと通話が送っている）。線を引くのに使う（v0.16.41）
+        const ag = typeof d.ag === 'number' && Number.isFinite(d.ag) && d.ag >= 0 ? Math.min(d.ag, 2592000) : null
+        pttRooms.set(ev.pubkey, { ch: d.ch, talking: !!d.talking, name: capText(String(d.name || ''), 12), tag: capText(String(d.tag || ''), ROOM_MAX), by: capText(String(d.by || ''), 12), ag, ts: Date.now() })
+        if (d.talking) pttHeard.set(d.ch, Date.now())
         if (isNew) renderLobby(); else renderLobbyThrottled('ptt:' + ev.pubkey)
       }
     })
@@ -9711,14 +9725,24 @@ const renderLobby = () => {
   lobbyFold.forEach(r => { if (!foldNow.has(r)) lobbyFold.delete(r) })
   foldNow.forEach(r => { if (reorder || !lobbyFoldKnown.has(r)) lobbyFold.add(r) })
   lobbyFoldKnown = new Set(names)
-  const above = names.filter(r => !lobbyFold.has(r)), below = names.filter(r => lobbyFold.has(r))
+  // ぽちっと通話の部屋も同じ線引き（v0.16.41・利用者 12-17「上に出ちゃう」）。ひとりで静かなら線の下の末尾へ。
+  //   線の上に残る部屋は、ぽっと通話の線の上の部屋のすぐ後ろ。2択を出している部屋は上にも下にも動かさない（押した指の下から逃げない）
+  const ptt = pttLive(), pttKeys = pttSort(ptt).map(ch => 'ptt:' + ch)
+  pttKeys.forEach(k => {
+    const ch = k.slice(4)
+    if (pttAsk === ch) return
+    if (!lobbyFoldOf(ptt.get(ch).feat, false, viewerSprout)) lobbyFold.delete(k); else if (reorder || !lobbyFoldKnown.has(k)) lobbyFold.add(k)
+  })
+  lobbyFold.forEach(k => { if (k.startsWith('ptt:') && !pttKeys.includes(k)) lobbyFold.delete(k) })
+  pttKeys.forEach(k => lobbyFoldKnown.add(k))
+  const pttAbove = pttKeys.filter(k => !lobbyFold.has(k))
+  const above = names.filter(r => !lobbyFold.has(r)), below = [...names.filter(r => lobbyFold.has(r)), ...pttKeys.filter(k => lobbyFold.has(k))]
   // ロビーに入った直後はまだ誰も見つけていないだけなので「ありません」と断定しない。
   // 相手の発見（Nostrでの合流＋WebRTCの確立）に数秒かかるため、その間は探索中と出す。
-  const ptt = pttLive()
   const discovering = Date.now() - lobbySince < DISCOVER_MS
   // 誰も喋っていない＝線の上に、人のいそうな部屋が無い（🌱 に見せている常設の部屋のボットだけ、は数えない）。
   // 探し終わってから・部屋に入っていないときだけ「部屋を作って待ってみませんか？」と誘う（探している最中に誘うと人が分かれる）
-  const nobody = !above.some(r => !(STANDING_ROOMS.has(r) && byRoom.get(r).length === 1)) && !ptt.size
+  const nobody = !above.some(r => !(STANDING_ROOMS.has(r) && byRoom.get(r).length === 1)) && !pttAbove.length
   $('lobbyEmpty').hidden = !(nobody && !discovering && !call.joinedId)
   status.textContent = !$('lobbyEmpty').hidden || names.length || ptt.size ? ''
     : (discovering ? '🛰 通話中の部屋を探しています…' : 'いま通話中の部屋はありません')
@@ -9757,6 +9781,7 @@ const renderLobby = () => {
   if (!tabRooms) tabFresh = false   // もう終わった部屋を「🔔 新しい部屋」と言い続けない
   renderTabMark()
   const addCard = (room, list) => {
+    if (room.startsWith('ptt:')) { renderPttRooms(list, ptt, [room.slice(4)]); return }
     const people = byRoom.get(room)
     // 活発さ＝その部屋の誰かが話していれば、その最大値。内側のリングの濃さで示す
     const act = Math.max(0, ...people.map(p => p.talk || 0))
@@ -9879,11 +9904,12 @@ const renderLobby = () => {
   // 長い一覧の末尾まで見た人のために、末尾にも「たたむ」を置く（利用者 12-13「畳む方法がない」：末尾だけでは見つからない）
   const shown = [...above, ...below.slice(0, 1)].slice(0, LOBBY_MAX_ROOMS)
   // ぽちっと通話の部屋は線の上（線の上の部屋のすぐ後ろ）。畳んだ部分の下に出ると、隠した部屋より下に人のいる部屋が来る（利用者 12-16）
+  const pttUp = pttAbove.slice(0, LOBBY_MAX_ROOMS).map(k => k.slice(4))
   shown.forEach((room, i) => {
-    if (i === above.length) renderPttRooms(list, ptt)
+    if (i === above.length) renderPttRooms(list, ptt, pttUp)
     addCard(room, list)
   })
-  if (shown.length <= above.length) renderPttRooms(list, ptt)
+  if (shown.length <= above.length) renderPttRooms(list, ptt, pttUp)
   const foldBtn = (key, open) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'lobby-fold'; b._k = key
     b.textContent = open ? 'たたむ' : 'もっとみる（ほか ' + (below.length - 1) + ' 部屋）'
