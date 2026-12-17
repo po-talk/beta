@@ -4556,10 +4556,16 @@ def T108(r, room):
     shape5 = t.wait_for(kids + " === 'R|R|R|P|F:もっとみる（ほか 1 部屋）'", timeout=SHORT)
     # ぽちっと通話の部屋は線の上（畳んだ部分の下に出ない・利用者 12-16）
     t.eval("(o => { if (!o.checked) { o.checked = true; o.dispatchEvent(new Event('change')) } })(document.getElementById('lobbyPttOpt'))")
-    t.eval("__potPttFake('pk108', { ch: 't108ptt0', name: 'ぽち' })")
-    kidsP = kids.replace("e.matches('button.room') ?", "e.matches('.ptt-room') ? 'B' : e.matches('button.room') ?")
-    # 本物のリレーからも部屋が来ることがある＝B は 1 つ以上。線の上の 2 部屋 → B → 線の下の 1 部屋目 → 半分 → もっとみる
-    shape6 = t.wait_for("/^R\\|R\\|(B\\|)+R\\|P\\|F:もっとみる（ほか 1 部屋）$/.test(" + kidsP + ")", timeout=SHORT)
+    # 開いて 1 分の部屋は線の上（ぽっと通話の線の上の部屋のすぐ後ろ）、5 時間ひとりの部屋は線の下（v0.16.41・利用者 12-17）
+    t.eval("__potPttFake('pk108', { ch: 't108ptt0', name: 'ぽち', ag: 60 })")
+    t.eval("__potPttFake('pk108o', { ch: 't108old0', name: 'ふるい', ag: 5 * 3600 })")
+    kidsP = kids.replace("e.matches('button.room') ?", "e.matches('[data-ptt=t108ptt0]') ? 'B' : e.matches('[data-ptt=t108old0]') ? 'O' : e.matches('.ptt-room') ? '' : e.matches('button.room') ?").replace(".join('|')", ".filter(Boolean).join('|')")
+    # 本物のリレーから来た部屋は数えない（どこに並ぶかは向こう次第）
+    shape6 = t.wait_for(kidsP + " === 'R|R|B|R|P|F:もっとみる（ほか 2 部屋）'", timeout=SHORT)
+    t.eval("document.querySelector('#lobbyList .lobby-fold').click()")
+    shape7 = t.wait_for("/^R\\|R\\|B\\|R\\|F:たたむ\\|R\\|.*O/.test(" + kidsP + ")", timeout=SHORT)
+    t.eval("document.querySelector('#lobbyList .lobby-fold').click()")
+    shape6 = shape6 and shape7
     t.eval("(o => { o.checked = false; o.dispatchEvent(new Event('change')) })(document.getElementById('lobbyPttOpt'))")   # 後のテストに残さない
     errs = t.eval('__T.errors')
     ok = fn_ok and shape1 and empty1 and '部屋で通話中' not in title1 and '🔔' not in title1 and opened and shape2 and first_h and empty2 and title2 and shape3 and shape4 and shape5 and shape6 and not errs
